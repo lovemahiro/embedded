@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#f5f7fa">
+<title>校园服务大厅 · 小橙</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="logo.svg">
+</head>
+<body>
+<header>
+  <div class="brand"><img src="logo.svg" alt="">校园服务大厅</div>
+  <nav aria-label="服务导航">
+    <button data-tab="home"><i data-icon="chat"></i>智能咨询</button>
+    <button data-tab="book"><i data-icon="book"></i>办事指南</button>
+    <button data-tab="find"><i data-icon="pin"></i>查找地点</button>
+  </nav>
+  <div class="tools"><time></time><button id="audio" aria-label="自动朗读"></button><button id="full" aria-label="全屏显示" title="全屏显示"><i data-icon="expand"></i></button></div>
+</header>
+<main>
+  <section id="assistant" aria-label="小橙智能前台">
+    <div id="content"><p>正在打开办事资料…</p></div>
+    <div id="composer">
+      <div id="notice" role="status" hidden></div>
+      <form>
+        <button type="button" id="mic" title="语音输入" aria-label="语音输入"><i data-icon="mic"></i></button>
+        <input id="query" aria-label="输入咨询问题" maxlength="120" autocomplete="off" placeholder="输入问题或点击麦克风说话">
+        <button id="send" type="submit" aria-label="发送问题"><i data-icon="send"></i></button>
+      </form>
+    </div>
+  </section>
+  <section id="map" aria-label="大厅导览">
+    <div class="maphead"><h2><i data-icon="map"></i>大厅导览</h2><span class="floor">1F</span>
+      <button id="maptoggle" title="放大地图" aria-label="放大地图"><i data-icon="maximize"></i></button>
+    </div>
+    <div class="legend"></div>
+    <div id="view"><div id="floor"></div></div>
+    <div id="zooms"><button data-zoom="1" aria-label="放大"><i data-icon="plus"></i></button><button data-zoom="-1" aria-label="缩小"><i data-icon="minus"></i></button><button data-zoom="0" aria-label="恢复地图"><i data-icon="focus"></i></button></div>
+    <div id="route" aria-live="polite"></div>
+  </section>
+</main>
+<footer><span><i data-icon="info"></i>课程演示 · 办事信息和地图均为示例</span><button id="reset"><i data-icon="refresh"></i>重新开始</button></footer>
+<dialog id="prompt"><h2>还需要帮助吗？</h2><p>为保护隐私，即将清空本次咨询记录。</p><button id="stay">继续咨询</button><button id="leave">结束咨询</button></dialog>
+<script type="application/json" id="catalog">{}</script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

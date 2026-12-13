@@ -1,0 +1,15 @@
+[Unit]
+Description=Orange Hall campus front desk
+After=default.target
+
+[Service]
+WorkingDirectory=%h/orange-hall
+ExecStart=/usr/bin/python3 -B %h/orange-hall/server.py --bind 0.0.0.0 --port 8088
+Environment=OPENBLAS_NUM_THREADS=1
+Restart=on-failure
+RestartSec=4
+NoNewPrivileges=true
+UMask=0077
+
+[Install]
+WantedBy=default.target

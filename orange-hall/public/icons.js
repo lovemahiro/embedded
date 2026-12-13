@@ -1,0 +1,25 @@
+const icons={
+ chat:'M6 18H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-8l-6 4z M7 10h.1m4.9 0h.1m4.9 0h.1',
+ book:'M12 6Q7 3 2 5v15q5-2 10 1 5-3 10-1V5Q17 3 12 6v15',
+ pin:'M20 10q0 5-8 12-8-7-8-12a8 8 0 1 1 16 0M15 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+ expand:'M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5',
+ maximize:'M14 4h6v6m0-6-7 7M4 14v6h6m-6 0 7-7',
+ close:'M5 5l14 14M19 5 5 19',
+ mic:'M9 6a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5 11a7 7 0 0 0 14 0m-7 7v4m-3 0h6',
+ send:'M21 3 3 10l8 3 3 8zM11 13 21 3',
+ map:'M3 5l6-2 6 3 6-2v15l-6 2-6-3-6 2z M9 3v15m6-12v15',
+ plus:'M5 12h14M12 5v14',minus:'M5 12h14',
+ focus:'M9 5H5v4m10-4h4v4M5 15v4h4m10-4v4h-4M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+ info:'M22 12A10 10 0 1 1 2 12a10 10 0 1 1 20 0M12 16v-5m0-4v.2',
+ refresh:'M20 10a8 8 0 0 0-14-3l-2 3m0-6v6h6m-6 4a8 8 0 0 0 14 3l2-3m0 6v-6h-6',
+ sound:'M3 9v6h4l6 5V4L7 9zM16 9q3 3 0 6M19 6q6 6 0 12',
+ mute:'M3 9v6h4l6 5V4L7 9zM17 10l5 5m0-5-5 5',
+ next:'M9 6l6 6-6 6',back:'M20 12H4m7-7-7 7 7 7',
+ card:'M4 5h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V7q0-2 2-2M2 10h20M6 15h4',
+ doc:'M5 3h10l4 4v14H5zM14 3v5h5M9 12h6m-6 4h5',
+ wifi:'M2 9q10-9 20 0M5.5 13q6.5-6 13 0M9 16q3-3 6 0M12 20v-.3',
+ clock:'M22 12A10 10 0 1 1 2 12a10 10 0 1 1 20 0M12 6v6l4 2',
+ arrow:'M3 11 21 3l-8 18-2-8z',
+ stop:'M6 6h12v12H6z',search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6'
+}
+export const icon=n=>'<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="'+icons[n]+'"/></svg>'

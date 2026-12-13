@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=校园服务大厅
+Comment=打开小橙智能前台与大厅导览
+Exec=firefox --new-window http://127.0.0.1:8088/
+Icon=applications-education
+Terminal=false
+StartupNotify=true
+Categories=Education;
