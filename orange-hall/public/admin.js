@@ -1,0 +1,337 @@
+import {icon} from './icons.js'
+
+const $=(selector,root=document)=>root.querySelector(selector)
+const $$=(selector,root=document)=>[...root.querySelectorAll(selector)]
+const esc=value=>String(value??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
+const TOKEN_KEY='hall-admin-token'
+const INK='#202e45',MUTED='#607087',EDGE='#e4eaf1',ACCENT='#f96721',SOFT='#ffe8d9'
+const FONT='12px "Microsoft YaHei","PingFang SC","WenQuanYi Zen Hei",sans-serif'
+
+let entries=[]
+let snapshot={overview:{},top:[],hourly:[],recent:[]}
+let resizeTimer=0
+
+const token=()=>sessionStorage.getItem(TOKEN_KEY)||''
+
+async function call(path,options={}){
+ const headers={'Accept':'application/json'}
+ const value=token()
+ if(value)headers['X-Admin-Token']=value
+ if(options.body)headers['Content-Type']='application/json'
+ const response=await fetch(path,{...options,headers})
+ if(response.status===403){askToken('口令不正确，请重新输入。');throw new Error('forbidden')}
+ if(!response.ok)throw new Error('HTTP '+response.status)
+ return response.json()
+}
+
+function askToken(message){
+ $('#auth').hidden=false
+ $('#auth-note').textContent=message
+ setTimeout(()=>$('#auth-input').focus(),40)
+}
+
+/* ---------- overview ---------- */
+
+function overview(){
+ const data=snapshot.overview||{}
+ const total=Number(data.total||0)
+ $('#v-total').textContent=Number.isFinite(total)?total:'—'
+ $('#v-today').textContent=Number(data.today||0)
+ $('#v-distinct').textContent=Number(data.distinct||0)
+ $('#v-hit').textContent=total?Math.round(Number(data.hit_rate||0)*100)+'%':'—'
+}
+
+/* ---------- canvas charts, drawn by hand ---------- */
+
+function canvasBox(canvas){
+ const ratio=window.devicePixelRatio||1
+ const width=Math.max(1,canvas.clientWidth||320)
+ const height=Math.max(1,canvas.clientHeight||200)
+ canvas.width=Math.round(width*ratio)
+ canvas.height=Math.round(height*ratio)
+ const ctx=canvas.getContext('2d')
+ ctx.setTransform(ratio,0,0,ratio,0,0)
+ ctx.clearRect(0,0,width,height)
+ ctx.font=FONT
+ ctx.textBaseline='middle'
+ return {ctx,width,height}
+}
+
+function emptyState(ctx,width,height){
+ ctx.fillStyle=MUTED
+ ctx.textAlign='center'
+ ctx.fillText('暂无提问记录',width/2,height/2)
+}
+
+function clip(ctx,text,max){
+ let value=String(text)
+ if(ctx.measureText(value).width<=max)return value
+ while(value.length>1&&ctx.measureText(value+'…').width>max)value=value.slice(0,-1)
+ return value+'…'
+}
+
+function drawTop(rows){
+ const canvas=$('#chart-top')
+ if(!canvas)return
+ const {ctx,width,height}=canvasBox(canvas)
+ if(!rows.length)return emptyState(ctx,width,height)
+ const labelWidth=Math.min(168,Math.max(88,width*0.42))
+ const valueWidth=32
+ const barArea=Math.max(20,width-labelWidth-valueWidth-8)
+ const slot=(height-16)/rows.length
+ const barHeight=Math.max(6,Math.min(20,slot-6))
+ const max=Math.max(...rows.map(row=>Number(row.count)||0),1)
+ rows.forEach((row,index)=>{
+  const middle=8+slot*index+slot/2
+  const top=middle-barHeight/2
+  const value=Number(row.count)||0
+  ctx.fillStyle=SOFT
+  ctx.fillRect(labelWidth,top,barArea,barHeight)
+  ctx.fillStyle=ACCENT
+  ctx.fillRect(labelWidth,top,Math.max(3,barArea*value/max),barHeight)
+  ctx.fillStyle=INK
+  ctx.textAlign='right'
+  ctx.fillText(clip(ctx,row.query,labelWidth-10),labelWidth-8,middle)
+  ctx.textAlign='left'
+  ctx.fillStyle=MUTED
+  ctx.fillText(String(value),labelWidth+Math.max(3,barArea*value/max)+7,middle)
+ })
+}
+
+function drawHour(hours){
+ const canvas=$('#chart-hour')
+ if(!canvas)return
+ const {ctx,width,height}=canvasBox(canvas)
+ const data=Array.isArray(hours)&&hours.length===24?hours.map(value=>Number(value)||0):new Array(24).fill(0)
+ const total=data.reduce((sum,value)=>sum+value,0)
+ if(!total)return emptyState(ctx,width,height)
+ const left=26,right=8,middle=14,bottom=22
+ const plotWidth=Math.max(40,width-left-right)
+ const plotHeight=Math.max(40,height-middle-bottom)
+ const max=Math.max(...data,1)
+ const slot=plotWidth/24
+ const barWidth=Math.max(4,slot*0.62)
+ ctx.fillStyle=MUTED
+ ctx.textAlign='center'
+ ctx.strokeStyle=EDGE
+ ctx.beginPath()
+ ctx.moveTo(left,middle+plotHeight+.5)
+ ctx.lineTo(left+plotWidth,middle+plotHeight+.5)
+ ctx.stroke()
+ data.forEach((value,index)=>{
+  const x=left+slot*index+(slot-barWidth)/2
+  const barHeight=value?Math.max(3,plotHeight*value/max):0
+  ctx.fillStyle=value?ACCENT:'#eef3f9'
+  ctx.fillRect(x,middle+plotHeight-barHeight,barWidth,barHeight||1)
+  if(index%3===0){
+   ctx.fillStyle=MUTED
+   ctx.textAlign='center'
+   ctx.fillText(index+'时',x+barWidth/2,middle+plotHeight+12)
+  }
+ })
+ ctx.fillStyle=MUTED
+ ctx.textAlign='right'
+ ctx.fillText(String(max),left-6,middle+4)
+}
+
+function drawCharts(){
+ drawTop(snapshot.top||[])
+ drawHour(snapshot.hourly||[])
+}
+
+/* ---------- recent interactions ---------- */
+
+const typeLabel=value=>value==='place'?'点位':value==='faq'?'事项':'—'
+
+function stamp(value){
+ const text=String(value||'')
+ return text.length>10?text.slice(5,16).replace('T',' '):text
+}
+
+function renderRecent(){
+ const rows=snapshot.recent||[]
+ const body=$('#recent-body')
+ body.innerHTML=rows.length?rows.map(row=>`<tr><td>${esc(stamp(row.ts))}</td><td>${esc(row.query)}</td><td>${esc(typeLabel(row.matched_type))}</td><td>${row.answered?'<span class="ok">已命中</span>':'<span class="no">未命中</span>'}</td></tr>`).join(''):'<tr><td colspan="4" class="empty">还没有提问记录。</td></tr>'
+}
+
+/* ---------- knowledge base ---------- */
+
+function field(label,key,value,options={}){
+ const tag=options.textarea
+  ?`<textarea data-field="${key}" rows="2" maxlength="${options.max||400}">${esc(value||'')}</textarea>`
+  :`<input data-field="${key}" value="${esc(value||'')}" maxlength="${options.max||120}"${options.placeholder?` placeholder="${esc(options.placeholder)}"`:''}>`
+ return `<label class="mini">${label}${tag}</label>`
+}
+
+function rowHtml(item){
+ const fields=item.fields||{}
+ const place=item.type==='place'
+ const detail=place
+  ?field('关键词','aliases',(fields.aliases||[]).join('、'),{placeholder:'多个关键词用逗号分隔',max:200})
+  :field('答案','answer',fields.answer,{textarea:true})
+   +field('所需材料','needs',fields.needs,{max:120})
+   +field('关联点位','place',fields.place,{max:12})
+   +field('关键词','aliases',(fields.aliases||[]).join('、'),{placeholder:'可选',max:200})
+ return `<tr data-id="${esc(item.id)}" data-type="${item.type}" data-overridden="${item.overridden?'true':'false'}">
+  <td><span class="chip ${place?'place':'faq'}">${esc(item.id)}</span>${item.overridden?'<span class="change">已修改</span>':''}</td>
+  <td>${place?field('名称','name',fields.name,{max:60}):field('标题','title',fields.title,{max:60})}</td>
+  <td class="detail">${detail}</td>
+  <td><div class="ops"><button class="small primary" data-save>保存</button><button class="small" data-reset${item.overridden?'':' hidden'}>还原</button></div></td>
+ </tr>`
+}
+
+function renderKb(){
+ const term=$('#kb-filter').value.trim().toLowerCase()
+ const list=entries.filter(item=>!term
+  ||item.id.toLowerCase().includes(term)
+  ||JSON.stringify(item.fields||{}).toLowerCase().includes(term))
+ const places=list.filter(item=>item.type==='place')
+ const faqs=list.filter(item=>item.type==='faq')
+ const group=(title,rows)=>`<tr class="group"><td colspan="4">${title} · ${rows.length}</td></tr>`
+  +(rows.length?rows.map(rowHtml).join(''):'<tr><td colspan="4" class="empty">没有匹配的条目。</td></tr>')
+ $('#kb-body').innerHTML=group('点位',places)+group('事项',faqs)
+ const changed=entries.filter(item=>item.overridden).length
+ $('#kb-count').textContent=changed+' 条已修改 / 共 '+entries.length+' 条'
+}
+
+function readRow(row){
+ const type=row.dataset.type
+ const payload={}
+ $$('[data-field]',row).forEach(element=>{
+  const key=element.dataset.field
+  if(key==='aliases')payload.aliases=element.value.split(/[,，、\s]+/).filter(Boolean)
+  else payload[key]=element.value.trim()
+ })
+ return {id:row.dataset.id,type,payload}
+}
+
+async function saveRow(row){
+ const {id,type,payload}=readRow(row)
+ if(type==='place'&&!payload.name){flash('点位名称不能为空。');return}
+ if(type==='faq'&&!payload.title){flash('事项标题不能为空。');return}
+ try{
+  await call('/admin/api/kb',{method:'POST',body:JSON.stringify({id,type,payload})})
+  flash('已保存，检索索引已重建。')
+  await load()
+ }catch(error){
+  flash(error.message==='forbidden'?'需要口令。':'保存失败，请重试。')
+ }
+}
+
+async function resetRow(row){
+ const id=row.dataset.id
+ try{
+  await call('/admin/api/kb/'+encodeURIComponent(id),{method:'DELETE'})
+  flash('已删除改动，条目回落为原始内容。')
+  await load()
+ }catch(error){
+  flash(error.message==='forbidden'?'需要口令。':'还原失败，请重试。')
+ }
+}
+
+function flash(message){
+ const note=$('#new-note')
+ note.textContent=message
+ clearTimeout(flash.timer)
+ flash.timer=setTimeout(()=>{if(note.textContent===message)note.textContent=''},6000)
+}
+
+function nextFaqId(){
+ let maximum=0
+ entries.forEach(item=>{
+  if(item.type!=='faq')return
+  const value=Number(String(item.id).replace(/\D/g,''))
+  if(Number.isFinite(value)&&value>maximum)maximum=value
+ })
+ return 'Q'+String(maximum+1).padStart(2,'0')
+}
+
+async function addEntry(){
+ const kind=$('#new-type').value
+ const title=$('#new-title').value.trim()
+ const manual=$('#new-id').value.trim()
+ const id=kind==='place'?manual.toUpperCase():manual.toUpperCase()||nextFaqId()
+ if(kind==='place'&&!id){flash('点位需要填写编号，如 A07。');return}
+ if(!title){flash(kind==='place'?'请填写点位名称。':'请填写事项标题。');return}
+ const aliases=$('#new-aliases').value.split(/[,，、\s]+/).filter(Boolean)
+ const payload=kind==='place'
+  ?{name:title,aliases}
+  :{title,answer:$('#new-answer').value.trim(),needs:$('#new-needs').value.trim(),
+    place:$('#new-place').value.trim().toUpperCase(),aliases}
+ try{
+  await call('/admin/api/kb',{method:'POST',body:JSON.stringify({id,type:kind,payload})})
+  ;['#new-id','#new-title','#new-answer','#new-needs','#new-place','#new-aliases'].forEach(selector=>{$(selector).value=''})
+  flash('已添加 '+id+'，检索索引已重建。')
+  await load()
+ }catch(error){
+  flash(error.message==='forbidden'?'需要口令。':'添加失败，请检查编号是否重复。')
+ }
+}
+
+function syncNewForm(){
+ const faq=$('#new-type').value==='faq'
+ $$('.faqonly').forEach(node=>{node.hidden=!faq})
+ $('#new-id').placeholder=faq?'留空自动编号':'如 A07'
+}
+
+/* ---------- wiring ---------- */
+
+async function load(){
+ $('#updated').textContent='正在更新…'
+ try{
+  const [stats,board]=await Promise.all([call('/admin/api/stats'),call('/admin/api/kb')])
+  snapshot=stats
+  entries=(board.items||[]).slice()
+  $('#auth').hidden=true
+  overview()
+  drawCharts()
+  renderRecent()
+  renderKb()
+  $('#updated').textContent='更新于 '+new Date().toLocaleTimeString('zh-CN',{hour12:false})
+ }catch(error){
+  $('#updated').textContent=error.message==='forbidden'?'需要访问口令':'数据加载失败'
+ }
+}
+
+function init(){
+ $$('i[data-icon]').forEach(node=>{node.outerHTML=icon(node.dataset.icon)})
+ $('#refresh').onclick=()=>load()
+ $('#recent-refresh').onclick=()=>load()
+ $('#kb-filter').oninput=()=>renderKb()
+ $('#new-type').onchange=syncNewForm
+ $('#new-save').onclick=addEntry
+ $('#kb-body').addEventListener('click',event=>{
+  const button=event.target.closest('button')
+  const row=event.target.closest('tr[data-id]')
+  if(!button||!row)return
+  if(button.dataset.save!==undefined)saveRow(row)
+  else if(button.dataset.reset!==undefined)resetRow(row)
+ })
+ $('#kb-body').addEventListener('keydown',event=>{
+  if(event.key!=='Enter'||!event.target.matches('input'))return
+  const row=event.target.closest('tr[data-id]')
+  if(row){event.preventDefault();saveRow(row)}
+ })
+ $('#auth-save').onclick=()=>{
+  sessionStorage.setItem(TOKEN_KEY,$('#auth-input').value)
+  $('#auth-input').value=''
+  load()
+ }
+ $('#auth-input').addEventListener('keydown',event=>{
+  if(event.key==='Enter')$('#auth-save').click()
+ })
+ $$('header nav button').forEach(button=>{
+  button.onclick=()=>{
+   $$('header nav button').forEach(other=>other.setAttribute('aria-current',other===button?'page':'false'))
+   $('#'+button.dataset.jump).scrollIntoView({behavior:'smooth',block:'start'})
+  }
+ })
+ window.addEventListener('resize',()=>{
+  clearTimeout(resizeTimer)
+  resizeTimer=setTimeout(drawCharts,180)
+ })
+ syncNewForm()
+ load()
+}
+
+init()

@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#f5f7fa">
+<title>运营看板 · 校园服务大厅</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="admin.css">
+<link rel="icon" href="logo.svg">
+</head>
+<body class="admin">
+<header>
+  <div class="brand"><img src="logo.svg" alt="">校园服务大厅 · 运营看板</div>
+  <nav aria-label="看板导航">
+    <button data-jump="summary" aria-current="page">概览</button>
+    <button data-jump="charts">统计图表</button>
+    <button data-jump="kb">知识库</button>
+    <button data-jump="recent">最近交互</button>
+  </nav>
+  <div class="tools"><a class="tools-link" href="/"><i data-icon="back"></i>返回前台</a><button id="refresh" aria-label="刷新数据" title="刷新数据"><i data-icon="refresh"></i></button></div>
+</header>
+<main class="board">
+  <section id="summary" class="panel" aria-label="概览">
+    <div class="panelhead"><h2>今日概览</h2><span id="updated" class="stamp"></span></div>
+    <div class="cards">
+      <div class="card" data-k="total"><span>总提问数</span><b id="v-total">—</b></div>
+      <div class="card" data-k="today"><span>今日提问</span><b id="v-today">—</b></div>
+      <div class="card" data-k="distinct"><span>独立问题数</span><b id="v-distinct">—</b></div>
+      <div class="card" data-k="hit"><span>命中率</span><b id="v-hit">—</b></div>
+    </div>
+    <p class="hint">只记录问题文本与命中结果，不保存 IP、录音或设备标识。数据保存在香橙派本地 SQLite。</p>
+  </section>
+  <section id="charts" class="panel" aria-label="统计图表">
+    <div class="panelhead"><h2>提问分布</h2><span class="stamp">按已记录的问题统计</span></div>
+    <div class="charts">
+      <div class="chartbox"><h3>热门问题 Top 10</h3><canvas id="chart-top" role="img" aria-label="热门问题条形图"></canvas></div>
+      <div class="chartbox"><h3>24 小时提问时段</h3><canvas id="chart-hour" role="img" aria-label="24 小时提问柱状图"></canvas></div>
+    </div>
+  </section>
+  <section id="kb" class="panel" aria-label="知识库管理">
+    <div class="panelhead"><h2>知识库</h2><span id="kb-count" class="stamp"></span>
+      <label class="kbsearch"><i data-icon="search"></i><input id="kb-filter" autocomplete="off" aria-label="筛选知识库" placeholder="按编号、名称或内容筛选" maxlength="40"></label>
+    </div>
+    <div class="newentry">
+      <h3>新增条目</h3>
+      <div class="newgrid">
+        <label>类型<select id="new-type"><option value="place">点位</option><option value="faq">事项</option></select></label>
+        <label>编号<input id="new-id" autocomplete="off" placeholder="点位如 A07；事项留空自动编号" maxlength="24"></label>
+        <label>名称 / 标题<input id="new-title" autocomplete="off" maxlength="60"></label>
+        <label class="faqonly">关联点位<input id="new-place" autocomplete="off" placeholder="如 B01" maxlength="12"></label>
+        <label class="wide faqonly">答案<textarea id="new-answer" rows="2" maxlength="400"></textarea></label>
+        <label class="faqonly">所需材料<input id="new-needs" autocomplete="off" maxlength="120"></label>
+        <label class="wide">关键词<input id="new-aliases" autocomplete="off" placeholder="多个关键词用逗号分隔" maxlength="200"></label>
+        <button id="new-save" class="primary">添加到知识库</button>
+        <p id="new-note" class="note" role="status"></p>
+      </div>
+    </div>
+    <div class="tablewrap">
+      <table class="kbtable">
+        <thead><tr><th>编号</th><th>名称 / 标题</th><th>内容</th><th>操作</th></tr></thead>
+        <tbody id="kb-body"></tbody>
+      </table>
+    </div>
+  </section>
+  <section id="recent" class="panel" aria-label="最近交互">
+    <div class="panelhead"><h2>最近交互</h2><button id="recent-refresh" class="small">刷新</button></div>
+    <div class="tablewrap">
+      <table class="recenttable">
+        <thead><tr><th>时间</th><th>问题</th><th>命中类型</th><th>结果</th></tr></thead>
+        <tbody id="recent-body"></tbody>
+      </table>
+    </div>
+    <p class="hint">咨询记录仅用于课程演示的统计与知识库维护，可按需清空数据库文件。</p>
+  </section>
+</main>
+<footer><span><i data-icon="info"></i>课程演示 · 数据仅保存在本机</span><a class="tools-link" href="/">回到前台咨询</a></footer>
+<div id="auth" hidden>
+  <div class="authbox">
+    <h2>后台访问口令</h2>
+    <p id="auth-note">服务端设置了 ADMIN_TOKEN，请先输入口令。</p>
+    <input id="auth-input" type="password" autocomplete="off" aria-label="后台访问口令">
+    <button id="auth-save" class="primary">进入后台</button>
+  </div>
+</div>
+<script type="module" src="admin.js"></script>
+</body>
+</html>

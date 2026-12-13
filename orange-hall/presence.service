@@ -1,0 +1,19 @@
+[Unit]
+Description=Orange Hall presence sensor
+After=default.target
+
+[Service]
+WorkingDirectory=%h/orange-hall
+# The NPU backend needs libascendcl.so on the loader path, which only
+# set_env.sh provides, so the unit goes through bash before exec'ing python.
+# `exec` keeps python as the main process, so SIGTERM still reaches it and
+# Restart=always keeps working. --backend auto degrades to Haar on its own.
+ExecStart=/bin/bash -lc 'source /usr/local/Ascend/ascend-toolkit/set_env.sh && exec /usr/bin/python3 -B %h/orange-hall/presence.py --backend auto'
+Environment=OPENBLAS_NUM_THREADS=1
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+UMask=0077
+
+[Install]
+WantedBy=default.target

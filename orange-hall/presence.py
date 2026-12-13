@@ -1,0 +1,491 @@
+#!/usr/bin/env python3
+"""Orange Hall presence sensor: how many visitors stand in front of the camera.
+
+Python 3.10+, standard library plus cv2/numpy that the board already ships.
+No pip packages, no network.
+
+The sensor is its own process so that a missing camera or a slow detector can
+never block the HTTP server. It publishes a tiny JSON document which server.py
+serves verbatim on /presence and which public/greet.js polls.
+
+Two detection backends exist and the state file says which one answered:
+
+    npu   YOLOv5s on the Ascend NPU (npu_det.py). One 640x640 frame costs about
+          45 ms on the board and finds people who are not facing the camera.
+    haar  the original Haar frontal/profile face cascade plus HOG pedestrians.
+          Slower to trust, but it needs no CANN and no model file.
+
+`--backend auto` (the default) prefers the NPU and falls back to Haar on any
+failure -- a missing acl module, a missing .om, an ACL error -- printing one
+diagnostic line and keeping the sensor alive. `--backend npu` refuses to
+degrade silently: it publishes available:false so the broken NPU is visible.
+
+Privacy: frames live in memory for one sample only. Nothing is written except a
+count and timestamps -- no image, no face template, no identity, no device id.
+
+Usage:
+    python3 presence.py                 # camera 0, every ~0.5 s, until SIGTERM
+    python3 presence.py --source 0      # same, explicit device index
+    python3 presence.py --source photo.jpg --once
+    python3 presence.py --backend haar  # skip the NPU entirely
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import signal
+import sys
+import threading
+import time
+from typing import Protocol
+
+# Read by OpenCV while the library loads, so it must be set before the import.
+# Without it a missing camera writes a [ WARN:0] block to stderr every retry.
+os.environ.setdefault("OPENCV_LOG_LEVEL", "ERROR")
+
+import cv2
+import numpy as np
+
+# The NPU backend is optional in every sense: this module may be absent from a
+# partial install and acl is only imported when a detector is really built, so
+# a plain import can never take the sensor down.
+try:
+    import npu_det
+except ImportError:                          # pragma: no cover - partial install
+    npu_det = None
+
+FRAME_WIDTH = 640
+FRAME_HEIGHT = 480
+DETECT_WIDTH = 480       # detection frame stays near 320-480 px wide
+SAMPLE_SECONDS = 0.5     # ~2 samples per second; the board has three busy cores
+HOG_EVERY = 4            # the slower person detector runs every fourth sample
+HOG_THRESHOLD = 0.55
+RETRY_SECONDS = 10.0     # camera reopen interval after a failure
+MAX_PEOPLE = 8           # a count, not a census; keep the number sane
+BACKEND_AUTO = "auto"    # prefer the NPU, degrade to Haar
+BACKEND_NPU = "npu"      # NPU only; a failure is reported, not hidden
+BACKEND_HAAR = "haar"    # the pre-NPU behaviour, byte for byte
+BACKENDS = (BACKEND_AUTO, BACKEND_NPU, BACKEND_HAAR)
+# Debian/Ubuntu OpenCV packages keep cascades here; pip wheels use cv2.data.
+DEFAULT_CASCADE_DIRS = ("/usr/share/opencv4/haarcascades",
+                        "/usr/local/share/opencv4/haarcascades",
+                        "/usr/share/opencv/haarcascades")
+STATE_PATH = Path(os.environ.get("ORANGE_HALL_PRESENCE")
+                  or Path.home()/".local/share/orange-hall"/"presence.json")
+
+STOP = threading.Event()
+_NOTES: set[str] = set()
+
+
+def note(key: str, ex: BaseException | None = None) -> None:
+    """Print a failure once; it is forgotten as soon as the problem clears."""
+    if key in _NOTES:
+        return
+    _NOTES.add(key)
+    print("presence", key, type(ex).__name__ if ex else "", flush=True)
+
+
+def clear(*keys: str) -> None:
+    for key in keys:
+        _NOTES.discard(key)
+
+
+def state_payload(count: int, available: bool, state: str, first_seen: float | None,
+                  last_seen: float, source: str, backend: str | None = None) -> dict:
+    """The one document the rest of the system reads. Keys are fixed.
+
+    `backend` is the only addition to the original seven fields; it names the
+    detector that produced `count` and is null while no detector has answered.
+    """
+    return {"available": bool(available), "count": int(count), "state": state,
+            "first_seen": first_seen, "last_seen": float(last_seen),
+            "updated": time.time(), "source": source, "backend": backend}
+
+
+class Publisher:
+    """Keeps the current presence segment and writes the state file atomically."""
+
+    def __init__(self, path: Path, source: str = "camera",
+                 backend: str | None = None) -> None:
+        self.path = path
+        self.source = source
+        self.backend = backend
+        self.state = "idle"
+        self.first_seen: float | None = None
+        self.last_seen = 0.0
+        self.said = False
+
+    def observe(self, count: int, available: bool = True) -> dict:
+        """Fold one sample into the segment and publish the result."""
+        now = time.time()
+        previous = self.state
+        if not available or count <= 0:
+            self.state = "idle"
+            self.first_seen = None          # the segment is over, no stale start
+            count = 0
+        else:
+            if self.state != "present":
+                self.first_seen = now       # a new segment starts here
+            self.state = "present"
+            self.last_seen = now
+        payload = state_payload(count, available, self.state, self.first_seen,
+                                self.last_seen, self.source, self.backend)
+        self.write(payload)
+        if self.state != previous or not self.said:
+            # One line per change, so the journal always shows what it sees now.
+            self.said = True
+            print("presence", self.state, count, flush=True)
+        return payload
+
+    def write(self, payload: dict) -> None:
+        """Write to a private temporary file, then rename over the target."""
+        temp = self.path.parent/f".{self.path.name}.{os.getpid()}.tmp"
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with open(temp, "w", encoding="utf-8") as handle:
+                json.dump(payload, handle, ensure_ascii=False, separators=(",", ":"))
+            os.replace(temp, self.path)     # readers never see a half-written file
+        except OSError as ex:               # a full or read-only disk must not stop us
+            note("state", ex)
+            try:
+                temp.unlink()
+            except OSError:
+                pass
+        else:
+            clear("state")
+
+
+def merge_boxes(boxes) -> int:
+    """Count distinct detections; the two cascades can report one head twice."""
+    kept: list[tuple[int, int, int, int]] = []
+    for x, y, w, h in boxes:
+        for kx, ky, kw, kh in kept:
+            near_x = abs((x+w/2) - (kx+kw/2)) < 0.5*max(w, kw)
+            near_y = abs((y+h/2) - (ky+kh/2)) < 0.5*max(h, kh)
+            if near_x and near_y:            # the same person, keep the first box
+                break
+        else:
+            kept.append((int(x), int(y), int(w), int(h)))
+    return len(kept)
+
+
+def cascade_dirs() -> list[str]:
+    """Every place a cascade file may live, in the order worth trying.
+
+    Only pip wheels inject cv2.data; Debian's python3-opencv keeps its cascades
+    under /usr/share/opencv4, so the attribute must be optional.
+    """
+    found: list[str] = []
+    data = getattr(cv2, "data", None)
+    if data is not None:
+        folder = getattr(data, "haarcascades", "")
+        if folder:
+            found.append(folder)
+    found.extend(DEFAULT_CASCADE_DIRS)
+    try:
+        found.append(str(Path(cv2.__file__).parent/"data"/"haarcascades"))
+    except (AttributeError, OSError, TypeError):
+        pass
+    return [folder for folder in found if folder]
+
+
+def load_cascade(name: str):
+    """The first candidate directory that really holds a loadable cascade."""
+    for folder in cascade_dirs():
+        path = Path(folder)/name
+        try:
+            if not path.is_file():
+                continue
+            cascade = cv2.CascadeClassifier(str(path))
+            if not cascade.empty():
+                return cascade
+        except (OSError, cv2.error):
+            continue
+    return None
+
+
+class Detector:
+    """Haar faces first, HOG pedestrians only when no face is visible."""
+
+    def __init__(self) -> None:
+        self.faces = load_cascade("haarcascade_frontalface_default.xml")
+        if self.faces is None:
+            raise RuntimeError(", ".join(cascade_dirs()) or "no directory found")
+        # A side profile is invisible to the frontal cascade; merge both counts.
+        self.profiles = load_cascade("haarcascade_profileface.xml")
+        self.hog = None                      # optional: some builds omit HOG
+        try:
+            self.hog = cv2.HOGDescriptor()
+            self.hog.setSVMDetector(cv2.HOGDescriptor_getDefaultPeopleDetector())
+        except (AttributeError, cv2.error):
+            self.hog = None
+        self.samples = 0
+
+    def count(self, frame) -> int:
+        """Return the estimated number of people in one BGR or gray frame."""
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
+        height, width = gray.shape[:2]
+        # Keep the sample near 320-480 px wide whatever the camera really
+        # delivers (the board ignores the 640x480 request and sends 1920x1080),
+        # so one detection costs a few percent of one ARM core.
+        step = 2
+        while width//step > DETECT_WIDTH and step < 8:
+            step *= 2
+        small = cv2.resize(gray, (max(1, width//step), max(1, height//step)),
+                          interpolation=cv2.INTER_AREA)
+        boxes = self._boxes(self.faces, small)
+        if self.profiles is not None:
+            boxes += self._boxes(self.profiles, small)
+        found = merge_boxes(boxes)
+        self.samples += 1
+        if not found and self.samples % HOG_EVERY == 1:
+            found = self._people(small)
+        return min(found, MAX_PEOPLE)
+
+    def _boxes(self, cascade, small) -> list[tuple[int, int, int, int]]:
+        """Run one cascade; overlapping neighbours are already merged by Haar."""
+        try:
+            boxes = cascade.detectMultiScale(small, scaleFactor=1.15,
+                                             minNeighbors=4, minSize=(30, 30))
+        except cv2.error as ex:
+            note("detect", ex)
+            return []
+        clear("detect")
+        if boxes is None:
+            return []
+        return [tuple(int(v) for v in box) for box in boxes]
+
+    def _people(self, small) -> int:
+        """A visitor facing away from the camera still counts as present."""
+        if self.hog is None:
+            return 0
+        try:
+            _, weights = self.hog.detectMultiScale(small, winStride=(8, 8),
+                                                   padding=(8, 8), scale=1.05)
+        except cv2.error as ex:
+            note("hog", ex)
+            return 0
+        if weights is None or not len(weights):
+            return 0
+        return int(np.count_nonzero(np.asarray(weights).reshape(-1) > HOG_THRESHOLD))
+
+    def close(self) -> None:
+        """Nothing to release: OpenCV cascades and HOG are plain memory."""
+        return None
+
+
+class Counter(Protocol):
+    """What the sampling loop needs from any backend, and nothing more."""
+
+    def count(self, frame) -> int:
+        """Estimated number of people in one frame."""
+
+    def close(self) -> None:
+        """Release whatever the backend holds."""
+
+
+class NpuBackend:
+    """The NPU detector behind the same count(frame) call as the Haar one.
+
+    Keeping the two backends interchangeable means the sampling loop, the
+    retry logic and the state file never learn which detector is running; only
+    the `backend` field tells them apart.
+    """
+
+    def __init__(self, model_path: str | None = None) -> None:
+        if npu_det is None:
+            raise RuntimeError("npu_det.py is not installed")
+        self.detector = npu_det.NpuDetector(model_path)
+
+    def count(self, frame) -> int:
+        """How many people are in one frame."""
+        return min(self.detector.count(frame), MAX_PEOPLE)
+
+    def close(self) -> None:
+        """Hand the device back; the service is about to exit or fall back."""
+        self.detector.close()
+
+
+def choose_backend(kind: str, model_path: str | None = None) -> tuple[Counter, str]:
+    """Build the requested counter and return it with the name to publish.
+
+    `auto` falls back to Haar on any failure and says so once; `npu` lets the
+    exception through so main() can publish available:false instead of letting
+    a broken NPU masquerade as an empty room.
+    """
+    if kind == BACKEND_HAAR:
+        return Detector(), BACKEND_HAAR
+    try:
+        return NpuBackend(model_path), BACKEND_NPU
+    except Exception as ex:                  # noqa: BLE001 - acl, model, imports
+        if kind == BACKEND_NPU:
+            raise
+        print("presence npu unavailable:", type(ex).__name__, ex, "-> haar", flush=True)
+        return Detector(), BACKEND_HAAR
+
+
+def open_source(raw: str):
+    """'0' means the first camera; anything else is a device path or a file."""
+    return int(raw) if raw.isdigit() else raw
+
+
+def capture(source):
+    """Open a live source, V4L2 first, and return something that delivers frames.
+
+    The board's OpenCV defaults to GStreamer, which ignores the 640x480 request
+    and hands back 1920x1080 (and aborts the pipeline when the device is still
+    settling). V4L2 honours the frame size and is roughly twice as fast to open.
+    """
+    for name in ("CAP_V4L2", "CAP_ANY"):
+        api = getattr(cv2, name, None)
+        if api is None:
+            continue
+        try:
+            cap = cv2.VideoCapture(source, api)
+            if not cap.isOpened():
+                cap.release()
+                continue
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH, FRAME_WIDTH)
+            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, FRAME_HEIGHT)
+            cap.set(cv2.CAP_PROP_FPS, 5)
+            if grab(cap) is None:            # opens but never delivers: try next
+                cap.release()
+                continue
+            return cap
+        except cv2.error as ex:              # a busy or absent device
+            note("camera", ex)
+    return None
+
+
+def grab(cap):
+    """Read one frame, or None when the sensor delivers nothing."""
+    try:
+        ok, frame = cap.read()
+    except cv2.error as ex:
+        note("read", ex)
+        return None
+    if not ok or frame is None or not getattr(frame, "size", 0):
+        return None
+    return frame
+
+
+def sample_once(source):
+    """One frame from a still image or from the live source."""
+    if isinstance(source, str):
+        frame = cv2.imread(source)           # a still image for deterministic tests
+        if frame is not None:
+            return frame
+    cap = capture(source)
+    if cap is None:
+        return None
+    try:
+        return grab(cap)
+    finally:
+        cap.release()
+
+
+def watch(source, detector: Counter, publisher: Publisher) -> int:
+    """Sample until SIGTERM. Failures degrade to available:false, never a crash."""
+    while not STOP.is_set():
+        cap = capture(source)
+        if cap is None:
+            note("camera")
+            publisher.observe(0, available=False)
+            STOP.wait(RETRY_SECONDS)
+            continue
+        clear("camera")
+        try:
+            while not STOP.is_set():
+                started = time.monotonic()
+                frame = grab(cap)
+                if frame is None:
+                    note("read")
+                    publisher.observe(0, available=False)
+                    break                    # release and reopen after a pause
+                clear("read")
+                try:
+                    count = detector.count(frame)
+                except cv2.error as ex:
+                    note("detect", ex)       # a broken frame is not "nobody"
+                except Exception as ex:      # noqa: BLE001 - never lose the sensor
+                    note("detect", ex)
+                else:
+                    publisher.observe(count)
+                STOP.wait(max(0.05, SAMPLE_SECONDS - (time.monotonic() - started)))
+        finally:
+            cap.release()
+        if STOP.is_set():
+            break
+        STOP.wait(RETRY_SECONDS)
+    return 0
+
+
+def stop(signum, frame) -> None:
+    STOP.set()
+
+
+def quiet_opencv() -> None:
+    """Keep OpenCV's C++ chatter out of the journal; we log our own failures."""
+    try:
+        api = cv2.utils.logging
+        api.setLogLevel(getattr(api, "LOG_LEVEL_SILENT", 0))
+    except (AttributeError, cv2.error):
+        pass
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="Orange Hall presence sensor")
+    parser.add_argument("--source", default="0",
+                        help="camera index (0), device path or still image")
+    parser.add_argument("--once", action="store_true",
+                        help="sample once, print the state and exit")
+    parser.add_argument("--backend", default=BACKEND_AUTO, choices=BACKENDS,
+                        help="auto: NPU first, Haar as a fallback (default)")
+    args = parser.parse_args(argv)
+    source = open_source(args.source)
+    quiet_opencv()
+
+    try:
+        detector, backend = choose_backend(args.backend)
+    except Exception as ex:                  # no backend left: report, do not crash
+        reason = "cascade missing" if args.backend == BACKEND_HAAR \
+            else "detector unavailable"
+        print("presence", reason + ":", type(ex).__name__, ex, flush=True)
+        Publisher(STATE_PATH, backend=None).observe(0, available=False)
+        return 1
+
+    print("presence backend", backend, flush=True)
+    publisher = Publisher(STATE_PATH, backend=backend)
+    if isinstance(source, str) and Path(source).is_file():
+        publisher.source = "image"           # self-test mode, clearly labelled
+
+    try:
+        if args.once:
+            frame = sample_once(source)
+            if frame is None:
+                payload = publisher.observe(0, available=False)
+            else:
+                try:
+                    count = detector.count(frame)
+                except Exception as ex:      # noqa: BLE001 - a self-test must report
+                    print("presence detect failed:", type(ex).__name__, ex, flush=True)
+                    payload = publisher.observe(0, available=False)
+                else:
+                    payload = publisher.observe(count)
+            print(json.dumps(payload, ensure_ascii=False), flush=True)
+            return 0 if payload["available"] else 1
+
+        for signum in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(signum, stop)
+        print("presence watching", args.source, flush=True)
+        code = watch(source, detector, publisher)
+        print("presence stopped", flush=True)
+        return code
+    finally:
+        detector.close()                     # the NPU context must not leak
+
+
+if __name__ == "__main__":
+    sys.exit(main())

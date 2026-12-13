@@ -4,6 +4,7 @@ import {icon} from './icons.js'
 import {mic,cancelMic,speak,stopSpeech} from './voice.js'
 const $=q=>document.querySelector(q),all=q=>[...document.querySelectorAll(q)]
 const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
+const norm=s=>String(s||'').toLowerCase().replace(/[\s，。？！、,.!?“”]/g,'')
 const view=$('#view'),content=$('#content'),input=$('#query'),map=$('#map'),route=$('#route')
 let data,tab='home',batch=0,selected,zone='',zoom=1,active,noticeTimer,auto=false,history=[],idle=Date.now()
 const get=id=>data.places.find(p=>p.id===id)
@@ -99,15 +100,55 @@ function showTab(t){
  if(t==='home'){if(active)render();else home()}
  else showList(t)
 }
-function ask(raw,result){
+// The page ships a catalog snapshot; refresh it so admin edits take effect.
+async function catalogue(fallback){
+ try{
+   const res=await fetch('catalog')
+   if(!res.ok)return fallback
+   const next=await res.json()
+   return next?.places?.length&&next?.faq?.length?next:fallback
+ }catch{return fallback}
+}
+// Retrieval also runs on the server (BM25 over hall.json). It never replaces the
+// local rules in guide.js: those still answer when /search fails or is idle.
+async function lookup(q){
+ const control=new AbortController(),timer=setTimeout(()=>control.abort(),2500)
+ try{
+   const res=await fetch('search',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({q,source:'web'}),signal:control.signal})
+   if(!res.ok)return null
+   const body=await res.json()
+   return body.results?.length?body.results:null
+ }catch{return null}
+ finally{clearTimeout(timer)}
+}
+function merge(results,local){
+ const settled=local&&(local.id||local.entry||local.help||local.hello||local.options||local.outside)
+ if(settled)return local
+ for(const r of results){
+   const p=r.type==='place'?get(r.id):null
+   if(p)return {id:p.id,f:data.faq.find(x=>x.place===p.id)}
+   if(r.type==='faq'){
+     const i=data.faq.findIndex(f=>norm(f.title)===norm(r.title))
+     if(i>=0)return {id:data.faq[i].place,f:data.faq[i]}
+   }
+ }
+ return local
+}
+async function ask(raw,result){
  const q=raw.trim()
  if(!q){notice('请输入想问的问题。');input.focus();return}
  const from=tab
  stopSpeech();cancelMic();notice()
- active={q,result:result||resolve(data,q,active?.result),from}
+ let found=result||resolve(data,q,active?.result)
+ if(result)lookup(q)
+ else{
+   const results=await lookup(q)
+   if(results)found=merge(results,found)
+ }
+ active={q,result:found,from}
  history.push(active)
  if(history.length>10)history.shift()
- input.value=''
+ if(input.value.trim()===q)input.value=''
  render()
  if(auto&&$('#read'))read()
 }
@@ -165,6 +206,7 @@ async function init(){
  clock();setInterval(clock,10000);audioState()
  data=JSON.parse(document.querySelector('#catalog').textContent)
  if(!data.places)data=await (await fetch('hall.json')).json()
+ data=await catalogue(data)
  $('#floor').innerHTML=draw(data)
  $('.legend').innerHTML=Object.entries(data.zones).map(([z,s])=>`<span class="${z}"><em></em>${z} ${s}</span>`).join('')
  home();setRoute();resetZoom()

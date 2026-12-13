@@ -24,7 +24,40 @@ Environment=HALL_MIC_SOURCE=替换为麦克风输入源名称
 ```
 
 保存后运行 `systemctl --user restart orange-hall`。远程端通过香橙派 IPv4 地址访问。服务根据客户端 IP 限制使用，电脑 IP 变化时及时调整或移除此配置，防止原 IP 被其他设备使用。需要安装 parec 和 notify-send。HTTP 传输的识别文字未加密。
-- 咨询历史在本页内存中，未保存访客录音和文字日志。演示时不要输入个人敏感资料。没有持续监听、摄像头识别、灯带控制、管理端或云端大模型。
+- 咨询历史在本页内存中，未保存访客录音。演示时不要输入个人敏感资料。管理端只记录问题文本与命中结果，不记录 IP、音频或设备标识。没有持续监听访客对话、灯带控制和云端大模型；迎宾只按摄像头画面估计在场人数，不保存图像。
+
+## 迎宾与在场感知
+
+无人时页面进入吸引屏，有人靠近时先显示一句按时段和人数变化的问候，再回到正常界面。全程只有画面，没有语音：板子没有音频输出设备。
+
+- `presence.py` 是独立进程，每 0.5 秒取一帧，只数人数。摄像头打不开或读帧失败时写入 `available:false`，每 10 秒重试，不退出、不打印堆栈。收到 SIGTERM 时干净退出。
+- 状态文件固定在 `~/.local/share/orange-hall/presence.json`，用临时文件加 `os.replace` 原子替换，因此读端不会拿到半截 JSON。可用 `ORANGE_HALL_PRESENCE` 覆盖位置。内容只有 `available`、`count`、`state`、`first_seen`、`last_seen`、`updated`、`source`、`backend` 八个字段：不存图像、不存人脸特征、不做身份识别、不写设备标识。
+- `server.py` 新增 `GET /presence`，原样读出该文件；文件不存在或解析失败时返回 `available:false` 的空状态。/health 只增不改，追加 `presence` 表示传感器与摄像头是否正常。
+- `public/greet.js` 每 2 秒轮询 `/presence`：无人满 45 秒且屏幕 45 秒没人碰时显示吸引屏，问候过后需连续无人 90 秒才回吸引屏；检测到人时弹出问候，约 4 秒淡出；传感器不可用或状态过期时保持普通界面。原有 105 秒提示和 120 秒回首页不变，两者共用同一批交互事件。
+- 自测：`python3 presence.py --source 某个含人脸的图片 --once` 打印并写入检测结果，`--source` 找不到摄像头时写入 `available:false`。演示前在板子上确认 `curl http://127.0.0.1:8088/presence` 有 `count` 变化。
+
+### 在场检测后端
+
+检测有两条路径，状态文件里的 `backend` 字段说明这次是谁在数人。
+
+- `npu`：YOLOv5s 跑在昇腾 NPU 上（`npu_det.py`），模型为 `~/samples/notebooks/01-yolov5/yolo.om`（COCO 80 类，只取 person）。单帧 640x640 端到端约 45 毫秒（含预处理），背对摄像头的人也能检出。启动时初始化 ACL 并加载模型约需 1.2 秒；进程退出时 ACL 释放设备约需 3 秒，因此 `--once` 一次约 5 秒，常驻服务只在启动和重启时付这一次。可用 `ORANGE_HALL_YOLO=/某个路径/yolo.om` 换模型。
+- `haar`：原来的人脸正脸加侧脸级联，人脸都没有时每隔 4 帧补一次 HOG 人形检测。不需要 CANN，也不需要模型文件。
+- `--backend auto`（默认，服务里用的就是它）：先试 NPU，遇到任何问题（`acl` 模块导入失败、模型文件缺失、ACL 调用报错）就打印一行 `presence npu unavailable: ... -> haar` 并自动降级 Haar，**进程不退出**，`backend` 变成 `haar`。`--backend npu` 不降级：初始化失败时写 `available:false` 并在日志里说明原因，避免 NPU 坏了却看着像"没人"。`--backend haar` 完全走旧路径，不加载 ACL。
+- 服务单元里 `ExecStart` 用 `/bin/bash -lc` 先 `source /usr/local/Ascend/ascend-toolkit/set_env.sh` 再 `exec` python：ACL 依赖 `libascendcl.so` 在 `LD_LIBRARY_PATH` 中，直接起 python 会 `ImportError`。手工验证 NPU 前也要先 source 该脚本。
+- **输入预处理不做归一化**：该 om 期望 0-255 的 float32 原始像素，流程是 `letterbox 640 → BGR2RGB → transpose(2,0,1) → float32`。把像素除以 255 后目标置信度会从约 0.93 掉到 0.0004，一个人也检不出来。这是模型自身的特性，不是漏写，请勿"顺手优化"。同理，本环境只能用同步的 `acl.mdl.execute`，`execute_async` 不写回输出。
+- 自测 NPU 链路：`source /usr/local/Ascend/ascend-toolkit/set_env.sh` 后运行 `python3 npu_det.py /tmp/messi5.jpg` 看 `persons` 与 `obj_max`；再运行 `python3 presence.py --source /tmp/messi5.jpg --once --backend npu`，应得到 `available:true`、`count` 大于 0、`backend:"npu"`。
+
+
+## 后台看板与知识库
+
+浏览器打开 http://127.0.0.1:8088/admin.html 。页面自上而下是四张概览卡片（总提问、今日提问、独立问题数、命中率）、两张手绘 canvas 图表（热门问题 Top10、24 小时时段分布）、可就地编辑的知识库表格，以及最近 20 条交互。全部资源来自本机，无外部 CDN、无内联脚本。
+
+- 问答检索：前台输入的问题先交给服务端 BM25 检索（`kb.py`，对 hall.json 的 20 个点位与 30 条事项建索引，中文按单字加相邻两字切分，零第三方依赖）。前台优先使用 `guide.js` 的本地词组规则，**本地没有结论时**才采用 `/search` 的检索结果作兜底，因此服务未重启、模型未加载时前台体验不变。
+- 统计与改写：每次前台提问写入 `~/.local/share/orange-hall/interactions.db`，只存问题文本、命中条目和是否命中。后台修改知识库写入同一数据库的 `kb_overrides` 表，保存后立即重建检索索引，无需重启服务；点「还原」删除改动，条目回落为 hall.json 的原始内容。
+- 配置：数据库位置用 `ORANGE_HALL_DB=/某个路径/interactions.db` 覆盖；后台口令用 `ADMIN_TOKEN=口令` 开启，此时 `/admin/api/*` 必须带 `X-Admin-Token` 请求头，页面会提示输入口令，不设置则不校验（仅限课堂受信局域网）。两者都写在 `systemctl --user edit orange-hall.service` 的 `Environment=` 中。
+- 图表是 canvas 手绘的，没有引入图表库；CSP 为 `default-src 'self'`，因此页面不引用外部脚本、也不写内联脚本。
+- 新增或替换 public 下的静态文件后必须重启服务：`systemctl --user restart orange-hall.service`。服务在启动时一次性读取 public 目录。
+
 
 ## 运行及维护
 
@@ -55,5 +88,7 @@ systemctl --user enable --now orange-hall.service
 
 - public/hall.json 包含三个区域、20 个点位、30 条事项。仅由可信开发者维护，纯文本字段不填 HTML。修改后重启服务并刷新网页。
 - public/guide.js 负责本地词组匹配和基于固定过道的路线，public/map.js 绘制俯视图。服务为预设起点，无实时定位。窗口编号、条目顺序与首页推荐、追问规则及朗读对应，调整编号或增加点位时一同更新 public/app.js、public/guide.js、public/map.js 和 speech.py。
+- kb.py 是零依赖的 BM25 检索（k1=1.5、b=0.75），admin.py 负责 SQLite 统计与知识库改写，两者都只用 Python 标准库。检索在查询侧先剔除「什么／哪里／怎么办」这类疑问词，整句原样命中与窗口编号命中另有加权，避免小语料把疑问句当成主题。server.py 新增 `/catalog`、`/search`、`/admin/api/stats`、`/admin/api/kb` 与 `DELETE /admin/api/kb/<id>`；/health 追加 kb 索引条数与 db 状态。
+- public/admin.html、admin.css、admin.js 是运营看板，复用 public/style.css 的配色变量。后台不做用户体系，口令只在设置了 ADMIN_TOKEN 时校验。
 - public/voice.js 负责按需录音、转换采样率及回放。server.py 提供静态文件与限定范围的语音接口，speech.py 管理推理。无匹配时引导人工咨询。可识别部分追问，无法自由回答任意问题。
 - 实测覆盖五种浏览器尺寸、全部窗口点选、检索、追问、未知问题、模拟录音及朗读请求。真人普通话准确率、现场播放品质、性能指标和长时间稳定性仍需单独验收。
