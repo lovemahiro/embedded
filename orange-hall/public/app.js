@@ -175,6 +175,11 @@ async function init(){
  document.onfullscreenchange=()=>{$('#full').title=document.fullscreenElement?'退出全屏':'全屏显示';$('#full').setAttribute('aria-label',$('#full').title)}
  $('#reset').onclick=reset
  $('form').onsubmit=e=>{e.preventDefault();ask(input.value)}
+ if(!['127.0.0.1','localhost'].includes(location.hostname)){
+   input.placeholder='输入问题或使用香橙派麦克风'
+   $('#mic').title='使用香橙派上的麦克风'
+   $('#mic').setAttribute('aria-label',$('#mic').title)
+ }
  $('#mic').onclick=()=>mic(notice,s=>{input.value=s;input.focus()})
  document.addEventListener('keydown',e=>{
    if(e.key==='Escape')openMap(false)

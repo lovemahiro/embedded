@@ -36,12 +36,69 @@ function end(){
  recording=false
  document.querySelector('#mic').classList.remove('live')
 }
-let session=0
-export function cancelMic(){session++;end();parts=[];busy=false}
+let session=0,remote=null
+const boardCall=(action,id,signal)=>fetch('/board-mic/'+action,{
+ method:'POST',headers:{'X-Hall-Request':id},signal,keepalive:action!=='start'
+})
+export function cancelMic(){
+ session++
+ if(remote){
+   const old=remote
+   remote=null
+   old.abort.abort()
+   boardCall('cancel',old.id).catch(()=>{})
+ }
+ end();parts=[];busy=false
+}
+async function boardMic(notice,done){
+ if(remote){
+   if(!recording)return
+   const current=remote
+   recording=false
+   clearTimeout(timer)
+   document.querySelector('#mic').classList.remove('live')
+   notice('香橙派正在识别…',true)
+   try{await boardCall('stop',current.id)}catch{}
+   return
+ }
+ stopSpeech()
+ const id=Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('')
+ const abort=new AbortController()
+ remote={id,abort}
+ recording=true
+ const button=document.querySelector('#mic')
+ button.classList.add('live')
+ notice('请对着香橙派的麦克风说话。再点一次结束，最长 8 秒。',true)
+ timer=setTimeout(()=>{
+   if(remote?.id!==id)return
+   recording=false
+   button.classList.remove('live')
+   notice('香橙派正在识别…',true)
+ },8000)
+ const timeout=setTimeout(()=>abort.abort(),28000)
+ try{
+   const response=await boardCall('start',id,abort.signal)
+   if(remote?.id!==id)return
+   if(!response.ok){
+     notice(({403:'这台电脑尚未获准使用香橙派麦克风，请核对电脑的局域网 IP。',409:'麦克风正在使用，请稍后再试。',503:'语音模型还没准备好，请稍后再试。'})[response.status]||'录音失败，请检查香橙派上的摄像头麦克风。')
+     return
+   }
+   const result=await response.json()
+   if(remote?.id!==id)return
+   if(result.text){done(result.text);notice('已转成文字，请确认后发送。')}
+   else notice('没有听清，请靠近香橙派的麦克风重试。')
+ }catch{
+   if(remote?.id===id)notice('无法连接香橙派语音服务，请重试。')
+ }finally{
+   clearTimeout(timeout)
+   if(remote?.id===id){remote=null;end()}
+ }
+}
 export async function mic(notice,done){
+ if(!['127.0.0.1','localhost'].includes(location.hostname))return boardMic(notice,done)
  if(busy)return
  if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia){
-   notice('请在香橙派上打开 http://localhost:8088 使用麦克风。此处可打字咨询。');return
+   notice('浏览器无法访问麦克风，请检查设备权限。');return
  }
  const here=session
  if(!recording){

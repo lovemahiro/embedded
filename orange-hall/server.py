@@ -7,6 +7,7 @@ from pathlib import Path
 from threading import Lock, Thread
 from urllib.parse import urlsplit
 import speech
+import board_mic
 
 PUBLIC = Path(__file__).resolve().parent/"public"
 TYPES = {".html":"text/html; charset=utf-8", ".css":"text/css; charset=utf-8",
@@ -83,6 +84,8 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(404)
 
     def do_POST(self):
+        if self.path in ("/board-mic/start","/board-mic/stop","/board-mic/cancel"):
+            return board_mic.handle(self, engines, asr_lock)
         if self.path != "/listen":
             return self.reply(404)
         port = self.server.server_port
