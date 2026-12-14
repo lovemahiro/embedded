@@ -3,6 +3,7 @@ import ctypes as ct
 import io
 import json
 import os
+import re
 from pathlib import Path
 import sys
 import threading
@@ -10,6 +11,21 @@ import wave
 
 ROOT = Path(os.environ.get("ORANGE_SPEECH", Path.home()/".local/share/orange-speech"))
 sys.path.insert(0, str(ROOT/"lib"))
+
+
+def correct_transcript(text):
+    """Restrict homophone corrections to campus contexts. User still confirms."""
+    if re.search("成绩|证明|文件|打印机", text):
+        text = text.replace("打应", "打印").replace("成绩但", "成绩单")
+    if "图书" in text:
+        text = re.sub("建树|解数", "借书", text)
+    if "校园网" in text:
+        text = text.replace("连其校园网", "连接校园网")
+    text = re.sub("学生证正(?=丢|遗失|补办)", "学生证", text)
+    if "心理咨询" in text:
+        text = text.replace("与说", "预约")
+    text = re.sub(r"((?:学费|住宿费)怎么)叫([呢啊吗]?)$", r"\1交\2", text)
+    return re.sub(r"(申请|办理)(?:推送|推溯)([呢啊吗]?)$", r"\1退宿\2", text)
 
 
 class Recognizer:
@@ -46,7 +62,7 @@ class Recognizer:
                 if result:
                     words.append(json.loads(lib.vosk_recognizer_result(rec))["text"])
             words.append(json.loads(lib.vosk_recognizer_final_result(rec))["text"])
-            return "".join(words).replace(" ", "")[:120]
+            return correct_transcript("".join(words).replace(" ", "")[:120])
         finally:
             lib.vosk_recognizer_free(rec)
 

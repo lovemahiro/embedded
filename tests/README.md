@@ -1,0 +1,9 @@
+# 校园大厅联调
+
+在仓库根目录使用 Python 3.10 或更高版本。
+
+- `python3 tests/test_desk.py` 使用临时数据库，模拟模型断连，检查 100 题的来源、回退、语音文本及计数。无需硬件。
+- `python3 tests/desk.py http://127.0.0.1:8088 > results.jsonl` 串行调用只读 GET，产生模型推理负载，不写咨询统计。每行含分组、预期来源、返回来源、答案、耗时和判定。题集为 30 条原题、30 条改写、20 条导航、10 条细节及 10 条范围外问题。命中要求来源包含预期条目且正文有关键事实或窗口编号。范围外要求 no-match 且没有答案。通过率仅代表固定回归集，不能替代人工复核。
+- 在板上用 `PYTHONPATH=orange-hall python3 tests/voice_loop.py 8088` 验证普通话合成到识别。可追加另一服务端口来对比同一段音频。需要已安装的板上语音包和 ffmpeg，不使用真实麦克风。
+- `node tests/browser.cjs http://127.0.0.1:18891` 仅对隔离服务执行，会写测试统计。需要 playwright-core 和 Edge。默认使用 msedge，可用 CHANNEL 指定浏览器。模拟在场状态和一次模型回退，其他步骤请求真实测试服务。检查 20 个窗口、自动朗读 WAV、追问、拒答与重置。
+- 隔离服务示例为 `ORANGE_HALL_DB="$(mktemp -d)/test.db" python3 orange-hall/server.py --port 18891`。运行前确认该端口空闲。不要把测试服务绑定在公网。

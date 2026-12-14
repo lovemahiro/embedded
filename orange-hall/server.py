@@ -1,5 +1,8 @@
 """Orange Hall local server for a trusted classroom network. Python 3.10+."""
 import argparse
+from collections import OrderedDict
+import re
+import secrets
 from functools import lru_cache
 import hmac
 import http.client
@@ -29,6 +32,9 @@ catalog = json.dumps(DATA, ensure_ascii=False).replace("<",r"\u003c").encode()
 mime, page = FILES["/index.html"]
 FILES["/"] = FILES["/index.html"] = (mime, page.replace(b'id="catalog">{}', b'id="catalog">'+catalog))
 PHRASES = speech.phrases(DATA)
+# Preserve conditions, paid-service instructions and privacy notices verbatim.
+VERBATIM = {f"Q{i:02d}" for i, item in enumerate(DATA["faq"], 1) if item.get("verbatim")}
+ASKS_MATERIALS = re.compile(r"材料|带什么|带啥|带哪些|需要什么|哪些证件|准备什么")
 engines = {}
 tts_lock, asr_lock = Lock(), Lock()
 
@@ -55,6 +61,26 @@ def setup():
 @lru_cache(maxsize=12)
 def render(key):
     return engines["tts"].encode(PHRASES[key])
+
+
+# Only the server issues speech keys. Do not expose arbitrary TTS input or
+# retain visitor questions. Bound the lifetime and number of generated texts.
+spoken = OrderedDict()
+spoken_lock = Lock()
+
+
+def answer_voice(text=None, key=None):
+    with spoken_lock:
+        now = time.monotonic()
+        while spoken and next(iter(spoken.values()))[0] < now:
+            spoken.popitem(last=False)
+        if key is not None:
+            return spoken.get(key, (0, None))[1]
+        key = "reply-" + secrets.token_urlsafe(18)
+        spoken[key] = (now + 300, text)
+        if len(spoken) > 64:
+            spoken.popitem(last=False)
+        return key
 
 
 def presence_state():
@@ -123,16 +149,16 @@ def llm_endpoint(path):
 
 
 def llm_prompt(question, results):
-    """Fold the retrieved entries into one user message for the model.
-
-    Only the top three entries are used: the whole catalog would push the
-    prompt past usefulness and invite the model to blend unrelated offices.
-    """
-    lines = []
-    for result in results:
-        body = " ".join(str(result.get("text") or "").split())[:220]
-        lines.append("%s %s" % (result.get("title") or result.get("id") or "", body))
-    return "资料：\n" + "\n".join(lines) + "\n问题：" + question
+    """Keep similar but unrelated procedures and alias lists out of the prompt."""
+    faq = results[0]
+    place = faq["place"]
+    catalog = {e["id"]: e["fields"] for e in kb.items()}
+    fields = catalog.get(faq["id"], {})
+    office = catalog.get(place, {}).get("name", "")
+    return (f"事项：{faq['title']}，服务窗口：{office}。"
+            f"办理说明：{fields.get('answer','')} 材料：{fields.get('needs','')}。"
+            "保留办理平台、窗口名称和关键步骤。只在问材料时列出所需证件。"
+            f"问题：{question}")
 
 
 def llm_chat(messages, num_predict=LLM_MAX_TOKENS):
@@ -146,7 +172,7 @@ def llm_chat(messages, num_predict=LLM_MAX_TOKENS):
     host, port, path = llm_endpoint(LLM_CHAT_PATH)
     body = json.dumps({"model": LLM_MODEL, "stream": False, "think": False,
                        "keep_alive": "30m",
-                       "options": {"temperature": 0.3, "num_predict": int(num_predict)},
+                       "options": {"temperature": 0.0, "num_predict": int(num_predict)},
                        "messages": messages}, ensure_ascii=False).encode("utf-8")
     connection = http.client.HTTPConnection(host, port, timeout=LLM_CONNECT_TIMEOUT)
     try:
@@ -327,6 +353,32 @@ class Handler(BaseHTTPRequestHandler):
         if not results:
             self.record(text, top, False, log)
             return self.send_json({"answer":None, "sources":[], "mode":"no-match"})
+        # The map owns directions; never invent a route from a list of aliases.
+        route = top["type"] == "place" and (
+            re.search(r"怎么走|路线|怎么去|位置|导航|在哪[里儿]?[？?]?$", text)
+            or text.upper() in (top["id"], top["title"]))
+        # When an FAQ is available, avoid blending materials from unrelated
+        # runners-up. Prefer the FAQ belonging to the winning window.
+        faq = next((r for r in results if r["type"] == "faq" and
+                    (top["type"] == "faq" or r["place"] == top["id"])), None)
+        if faq and not route:
+            results = [faq]
+            top = faq
+            sources = [r for r in sources if r["id"] == faq["id"]]
+        elif top["type"] == "place":
+            self.record(text, top, True, log)
+            return self.send_json({"mode":"route", "answer":top["id"] + " " + top["title"],
+                                   "sources":sources[:1]})
+        # Do not let paraphrasing remove an exception or add a document.
+        materials = ASKS_MATERIALS.search(text)
+        if top["id"] in VERBATIM or materials:
+            fields = next((e["fields"] for e in kb.items() if e["id"] == top["id"]), {})
+            answer = fields.get("answer", "")
+            if materials and fields.get("needs"):
+                answer = "所需材料：" + fields["needs"] + "。" + answer
+            if answer:
+                self.record(text, top, True, log)
+                return self.send_json({"mode":"catalog", "answer":answer, "sources":sources})
         # Timing starts before the lock, so ``ms`` covers what the visitor
         # actually waited for, queue included.
         started = time.monotonic()
@@ -347,7 +399,7 @@ class Handler(BaseHTTPRequestHandler):
             llm_lock.release()
         self.record(text, top, True, log)
         return self.send_json({"answer":answer, "sources":sources, "mode":"llm",
-                               "model":LLM_MODEL, "ms":elapsed_ms(started)})
+                               "model":LLM_MODEL, "voice":answer_voice(answer), "ms":elapsed_ms(started)})
 
     def do_HEAD(self):
         self.do_GET()
@@ -392,11 +444,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"items":admin.kb_list()})
             except Exception:
                 return self.reply(503)
-        if path.startswith("/voice/") and path[7:] in PHRASES:
+        if path.startswith("/voice/"):
+            key = path[7:]
+            generated = answer_voice(key=key) if key.startswith("reply-") else None
+            if not generated and key not in PHRASES:
+                return self.reply(404)
             if "tts" not in engines or not tts_lock.acquire(timeout=5):
                 return self.reply(503)
             try:
-                wav = render(path[7:])
+                wav = engines["tts"].encode(generated) if generated else render(key)
             except Exception:
                 return self.reply(503)
             finally:
@@ -413,7 +469,7 @@ class Handler(BaseHTTPRequestHandler):
             if payload is None:
                 return self.reply(400)
             return self.search_query(payload.get("q",""),
-                                     str(payload.get("source") or "web"), True)
+                                     str(payload.get("source") or "web"), payload.get("preview") is not True)
         if path == "/ask":
             payload = self.read_json(4096)
             if payload is None:

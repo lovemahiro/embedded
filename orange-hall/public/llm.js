@@ -1,20 +1,9 @@
-// Local model answers for the front desk.
-//
-// app.js answers from guide.js and /search first, then dispatches
-// "hall:answered" with the question it just rendered. This module only
-// decorates that reply when the board's own model produced a grounded answer.
-// Every failure - no tunnel, busy model, timeout, empty text - leaves the page
-// exactly as app.js drew it, so the desk behaves as it does without a model.
-//
-// Only questions typed into the input are enhanced. Button flows own their
-// reply (a route instruction, a material list, a curated FAQ answer) and are
-// never rewritten. A listener that throws cannot break the dispatcher either:
-// the DOM reports the exception and app.js keeps going.
-
+// Typed business queries get a grounded answer. Leave the rendered local
+// answer in place on a timeout, mismatch, reset or navigation.
 const TIMEOUT = 30000   // past this the visitor must not keep waiting
 const WAITING = '小橙正在想…'
 
-let generation = 0      // incremented per question; a stale reply is dropped
+let pending
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';')
 
@@ -50,7 +39,8 @@ async function request(question, signal){
   return body && typeof body === 'object' ? body : null
 }
 
-async function enhance(question, mine){
+async function enhance(question, expected){
+  pending?.abort()
   const target = box()
   if(!target) return
   const hint = document.createElement('p')
@@ -60,6 +50,7 @@ async function enhance(question, mine){
   target.appendChild(hint)
 
   const control = new AbortController()
+  pending = control
   const timer = setTimeout(() => control.abort(), TIMEOUT)
   let body = null
   try{
@@ -72,16 +63,16 @@ async function enhance(question, mine){
 
   // A new question, a reset or a navigation may have replaced the reply while
   // this request was in flight; dropping the answer is the only safe move.
-  if(mine !== generation || !target.isConnected || box() !== target) return
+  if(control !== pending || !target.isConnected || box() !== target) return
   hint.remove()
   if(!body || body.mode !== 'llm' || !body.answer) return
+  if(!expected || body.sources?.[0]?.id!==expected || !body.voice)return
+  const button=document.querySelector('#read')
+  if(!button)return
+  button.dataset.index=body.voice
   decorate(target, body)
 }
 
-document.addEventListener('hall:answered', event => {
-  const detail = event.detail || {}
-  const question = String(detail.q || '').trim()
-  if(!question || !detail.typed) return
-  const mine = ++generation
-  enhance(question, mine).catch(() => {})
+document.addEventListener('hall:answered',({detail})=>{
+  detail.pending=enhance(detail.q,detail.expected).catch(()=>{})
 })

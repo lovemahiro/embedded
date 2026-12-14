@@ -28,6 +28,7 @@ The index lives in module state and is rebuilt when the catalog or the admin
 overrides change, so every read is guarded by a lock.
 """
 import math
+import re
 import threading
 
 K1 = 1.5
@@ -55,7 +56,22 @@ STOPWORDS = frozenset("""
 # would otherwise be answered by the nearest "how to apply" entry, so they are
 # blanked in the query only - documents keep them, and a query that still holds
 # its subject ("助学金怎么申请") is untouched. Longest first, so 办理 precedes 办.
-FILLER_PHRASES = ("办理", "申请", "流程", "手续", "办")
+FILLER_PHRASES = ("办理", "申请", "流程", "手续", "需要", "材料", "带什么", "办")
+UNSUPPORTED = re.compile(r"多少钱|价格|费用多少|收费标准|多少元|联系电话|电话号码|几天办好|多久|代办")
+
+
+def normalize(text):
+    for wrong, right in (("打应", "打印"), ("成绩但", "成绩单"), ("校圆卡", "校园卡")):
+        text = text.replace(wrong, right)
+    # The word 丢了 is common to several FAQs. Keep the lost item's name
+    # next to the action even when the speaker reverses the word order.
+    if re.search(r"丢|遗失|不见|补办", text) and not re.search(r"捡到|拾到|解挂|找到了", text):
+        card = re.search(r"校园卡|饭卡|一卡通|学生证", text)
+        if card:
+            text += " 补办" + ("学生证" if card[0] == "学生证" else "校园卡")
+    return text
+
+
 # A question about a place wants the window, not a paragraph that mentions it.
 LOCATION_WORDS = ("在哪", "哪里", "哪儿", "怎么走", "怎么去", "去往", "路线", "位置",
                   "几号", "哪个窗口", "带我去", "带我")
@@ -224,6 +240,7 @@ def _rebuild():
         title = entry["fields"].get("name" if entry["type"] == "place" else "title", "")
         docs.append({"id": entry["id"], "type": entry["type"], "title": title,
                      "text": text, "flat": _flat(text), "tf": frequencies,
+                     "place": entry["fields"].get("place", entry["id"]),
                      "length": max(1, sum(frequencies.values()))})
     total = len(docs)
     _ITEMS, _DOCS = items, docs
@@ -323,7 +340,7 @@ def _exact(docs, text):
     for doc in docs:
         if doc["id"].upper() == key:
             bonus = EXACT_LITERAL if key.lower() in doc["flat"] else 0.0
-            return {"id": doc["id"], "type": doc["type"], "title": doc["title"],
+            return {"id": doc["id"], "type": doc["type"], "title": doc["title"], "place":doc["place"],
                     "text": doc["text"], "score": round(EXACT_SCORE + bonus, 3)}
     return None
 
@@ -333,6 +350,7 @@ def search(query, k=3):
     text = " ".join(str(query or "").split())[:QUERY_LIMIT]
     if not text:
         return []
+    text = normalize(text)
     literal = _flat(text)
     boost = min(VERBATIM_CAP, VERBATIM_BOOST * len(literal)) if len(literal) > 1 else 0.0
     with _LOCK:
@@ -342,15 +360,16 @@ def search(query, k=3):
         exact = _exact(docs, text)
         if exact is not None:
             return [exact]
+        # Exact titles, aliases and window codes take precedence over incidental
+        # matches in material lists (many of those mention a student ID).
+        if UNSUPPORTED.search(text) and not any(literal == _flat(d["title"]) for d in docs):
+            return []
         terms = []
         for term in tokens(_query_text(text)):
             if term not in terms:
                 terms.append(term)
         if not terms:
-            # Nothing but filler reached the index: fall back to the raw wording.
-            for term in tokens(text, drop_stopwords=False):
-                if term not in terms:
-                    terms.append(term)
+            return []
         if not any(term in idf for term in terms):
             return []      # the subject of the question is not in the catalog
         scores = [0.0] * len(docs)
@@ -385,6 +404,17 @@ def search(query, k=3):
                 for position, doc in enumerate(docs):
                     if doc["type"] == "place" and doc["id"].lower() == term:
                         scores[position] += CODE_BOOST
+        for position, entry in enumerate(_ITEMS):
+            fields = entry["fields"]
+            title = _flat(docs[position]["title"])
+            if title and literal == title:
+                scores[position] += EXACT_SCORE
+            elif entry["type"] == "place" and title and title in literal and _asks_where(text):
+                scores[position] += 12
+            elif entry["type"] == "faq":
+                length = max((len(a) for a in map(_flat, fields.get("aliases", []))
+                              if len(a) >= 2 and a in literal), default=0)
+                scores[position] += min(18, 4 * length)
         ranked = sorted(range(len(scores)), key=lambda position: scores[position], reverse=True)
         results = []
         for position in ranked[:max(1, int(k))]:
@@ -392,5 +422,6 @@ def search(query, k=3):
                 break
             doc = docs[position]
             results.append({"id": doc["id"], "type": doc["type"], "title": doc["title"],
+                            "place": doc["place"],
                             "text": doc["text"], "score": round(scores[position], 3)})
     return results

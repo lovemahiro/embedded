@@ -96,6 +96,7 @@ function filter(){
  }).join('')||'<p class="empty">没有找到匹配项。请换个关键词或选择全部区域。</p>'
 }
 function showTab(t){
+ askId++
  stopSpeech();cancelMic();notice();openMap(false)
  if(t==='home'){if(active)render();else home()}
  else showList(t)
@@ -111,10 +112,13 @@ async function catalogue(fallback){
 }
 // Retrieval also runs on the server (BM25 over hall.json). It never replaces the
 // local rules in guide.js: those still answer when /search fails or is idle.
-async function lookup(q){
+async function lookup(q,log){
  const control=new AbortController(),timer=setTimeout(()=>control.abort(),2500)
  try{
-   const res=await fetch('search',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({q,source:'web'}),signal:control.signal})
+   const res=await fetch('search',{
+     method:'POST',headers:{'Content-Type':'application/json'},
+     body:JSON.stringify({q,source:'web',preview:!log}),signal:control.signal
+   })
    if(!res.ok)return null
    const body=await res.json()
    return body.results?.length?body.results:null
@@ -134,15 +138,21 @@ function merge(results,local){
  }
  return local
 }
+let askId=0
 async function ask(raw,result){
  const q=raw.trim()
  if(!q){notice('请输入想问的问题。');input.focus();return}
+ const mine=++askId
  const from=tab
  stopSpeech();cancelMic();notice()
  let found=result||resolve(data,q,active?.result)
- if(result)lookup(q)
+ // Structured navigation, follow-ups and explicit refusals stay local.
+ const local=!!(result||found.route||found.followup||found.blocked||found.hello||
+                found.help||found.entry||found.outside||found.options)
+ if(local)lookup(q,true)
  else{
-   const results=await lookup(q)
+   const results=await lookup(q,false)
+   if(mine!==askId)return
    if(results)found=merge(results,found)
  }
  active={q,result:found,from}
@@ -150,12 +160,18 @@ async function ask(raw,result){
  if(history.length>10)history.shift()
  if(input.value.trim()===q)input.value=''
  render()
- // public/llm.js listens for this and may replace the reply with a local model
- // answer. No listener, or a listener that fails, leaves the page unchanged.
- document.dispatchEvent(new CustomEvent('hall:answered',{detail:{q,typed:!result}}))
+ if(!local){
+   const button=$('#read')
+   if(button)button.disabled=true
+   const detail={q,expected:found.f?'Q'+String(data.faq.indexOf(found.f)+1).padStart(2,'0'):null}
+   document.dispatchEvent(new CustomEvent('hall:answered',{detail}))
+   try{await detail.pending}
+   finally{if(button)button.disabled=false}
+   if(mine!==askId||!button?.isConnected||document.hidden)return
+ }
  if(auto&&$('#read'))read()
 }
-function read(){const b=$('#read');if(b)speak(b.dataset.index,b.querySelector('span'),notice)}
+function read(){const b=$('#read');if(b&&!b.disabled)speak(b.dataset.index,b.querySelector('span'),notice)}
 function render(){
  nav('home')
  const {q,result:r,from}=active
@@ -177,6 +193,7 @@ function render(){
  if(matchMedia('(max-width: 800px)').matches)window.scrollTo(0,0)
 }
 function reset(){
+ askId++
  cancelMic();stopSpeech();notice()
  input.value='';history=[];batch=0;active=null
  auto=false;audioState();openMap(false);setRoute();home()
@@ -197,10 +214,10 @@ function actions(e){
  }
  if('f'in d){const f=data.faq[d.f];ask(f.title,{id:f.place,f});return}
  switch(d.action){
- case 'home':stopSpeech();cancelMic();notice();history=[];home();setRoute();break
+ case 'home':askId++;stopSpeech();cancelMic();notice();history=[];home();setRoute();break
  case 'shuffle':batch=(batch+1)%batches.length;suggestions();break
  case 'clear':setRoute();break
- case 'prev':history.pop();active=history.at(-1);stopSpeech();render();break
+ case 'prev':askId++;history.pop();active=history.at(-1);stopSpeech();render();break
  case 'map':setRoute(active.result.id);if(matchMedia('(max-width: 800px)').matches)map.scrollIntoView({block:'start'});else openMap(true);break
  }
 }
