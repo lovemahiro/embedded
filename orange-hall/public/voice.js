@@ -105,11 +105,32 @@ function end(){
  recording=false
  document.querySelector('#mic').classList.remove('live')
 }
-let session=0,remote=null
+let session=0,remote=null,opening=null
+// Android may hide the document while the native permission sheet is open.
+// Never connect the microphone to the processing graph until the page is visible.
+function waitForForeground(signal){
+ if(!document.hidden||signal.aborted)return Promise.resolve()
+ return new Promise(resolve=>{
+   function wake(){
+     if(document.hidden&&!signal.aborted)return
+     document.removeEventListener('visibilitychange',wake)
+     signal.removeEventListener('abort',wake)
+     resolve()
+   }
+   document.addEventListener('visibilitychange',wake)
+   signal.addEventListener('abort',wake)
+ })
+}
 const boardCall=(action,id,signal)=>fetch('/board-mic/'+action,{
  method:'POST',headers:{'X-Hall-Request':id},signal,keepalive:action!=='start'
 })
-export function cancelMic(){
+export function cancelMic(reason){
+ if(reason==='hidden'&&opening){
+   track?.getAudioTracks().forEach(t=>{t.enabled=false})
+   return false
+ }
+ opening?.abort()
+ opening=null
  session++
  upload?.abort()
  if(remote){
@@ -119,6 +140,7 @@ export function cancelMic(){
    boardCall('cancel',old.id).catch(()=>{})
  }
  end();parts=[];busy=false
+ return true
 }
 async function boardMic(notice,done){
  if(remote){
@@ -166,7 +188,11 @@ async function boardMic(notice,done){
 }
 export async function mic(notice,done){
  if(location.protocol!=='https:'&&!['127.0.0.1','localhost'].includes(location.hostname))return boardMic(notice,done)
- if(busy)return
+ if(busy){
+   // A second gesture may be required to resume audio, not to request a new stream.
+   if(opening&&track&&ctx&&!document.hidden)ctx.resume().catch(()=>{})
+   return
+ }
  if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia){
    notice('浏览器无法访问麦克风，请检查设备权限。');return
  }
@@ -176,23 +202,39 @@ export async function mic(notice,done){
    notice()
    panel('正在打开麦克风','首次使用请点「允许」，看到收音提示后再说话。')
    busy=true
+   const pending=opening=new AbortController()
    try{
      // Start the audio context during the tap, before the permission prompt.
      const audio=ctx=new AudioContext()
-     const resumed=audio.resume().catch(()=>{})
+     audio.resume().catch(()=>{})
      timer=setTimeout(()=>{
        if(session===here){
          cancelMic()
          notice('麦克风启动超时，请确认已授权并使用系统浏览器重试。')
        }
-     },20000)
+     },60000)
      const stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,noiseSuppression:true,echoCancellation:true,autoGainControl:true}})
      if(session!==here){stream.getTracks().forEach(t=>t.stop());return}
      track=stream
-     await resumed
-     if(session!==here)return
-     if(audio.state!=='running')throw new Error('Audio suspended')
+     const input=stream.getAudioTracks()[0]
+     input.enabled=false
+     do{
+       await waitForForeground(pending.signal)
+       if(session!==here)return
+       if(audio.state!=='running'){
+         const prompt=setTimeout(()=>{
+           if(session!==here||opening!==pending)return
+           panel('麦克风已授权','请再点一下麦克风，继续本次收音。')
+           document.querySelector('#mic').disabled=false
+         },800)
+         try{await audio.resume()}finally{clearTimeout(prompt)}
+       }
+       if(session!==here)return
+     }while(document.hidden)
+     if(audio.state!=='running'||input.readyState==='ended')throw new Error('Audio unavailable')
      clearTimeout(timer)
+     opening=null
+     input.enabled=true
      src=ctx.createMediaStreamSource(stream)
      proc=ctx.createScriptProcessor(4096,1,1)
      parts=[]
@@ -237,7 +279,7 @@ export async function mic(notice,done){
        notice(({NotAllowedError:'没有麦克风权限，请在浏览器网站设置和系统权限中允许录音。',NotReadableError:'麦克风被占用，请关闭其他录音应用后重试。',NotFoundError:'未找到麦克风，请检查音频设备。'})[error.name]||'麦克风启动失败，请换用系统浏览器重试。')
      }
    }
-   finally{if(session===here)busy=false}
+   finally{if(session===here){opening=null;busy=false}}
    return
  }
  busy=true

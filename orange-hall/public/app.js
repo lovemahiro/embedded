@@ -286,8 +286,11 @@ async function init(){
  let interrupted=false
  document.addEventListener('visibilitychange',()=>{
    if(document.hidden){
-     interrupted=!$('#listening').hidden
-     stopSpeech();cancelMic();notice()
+     stopSpeech()
+     const wasListening=!$('#listening').hidden
+     if(cancelMic('hidden')===false)return
+     interrupted=wasListening
+     notice()
    }else if(interrupted){
      interrupted=false
      notice('页面切换中断了语音，请再点一次麦克风并保持页面打开。')
