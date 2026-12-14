@@ -254,3 +254,18 @@ body.greet-wait header,body.greet-wait main,body.greet-wait footer{opacity:.16;f
  body.typing #assistant{flex:1;height:auto;min-height:0}
  body.typing header,body.typing footer,body.typing #map{display:none}
 }
+
+/* Persistent recording feedback, separate from transient notices. */
+#listening{position:absolute;left:var(--pad);right:var(--pad);bottom:100%;z-index:4;background:#132e48;color:white;border-radius:18px;padding:15px 18px;box-shadow:0 8px 22px #0a21392b}
+#listening .line{display:flex;align-items:center;gap:10px}
+#listening strong{flex:1;font-size:18px}
+#listening small{display:block;font-size:14px;color:#dbeaf7;line-height:1.5;margin-top:7px}
+#listening .dot{background:#ffbd6e;width:12px;height:12px;border-radius:50%}
+#listening.capturing .dot{background:#ff695d;box-shadow:0 0 0 5px #ff695d33}
+#remaining{font-variant-numeric:tabular-nums;font-size:16px}
+#level{margin-top:13px;height:10px;background:#405970;border-radius:5px;overflow:hidden}
+#level i{display:block;height:100%;background:linear-gradient(90deg,#4ae2bb,#adf3b7);transform-origin:left;transition:transform .085s linear}
+#mic.live{color:white;background:#cf3827;box-shadow:0 0 0 5px #cf382722}
+#mic.live svg{display:none}
+#mic.live:before{content:"";width:16px;height:16px;background:white;border-radius:4px}
+#composer:has(#listening:not([hidden])) #notice{display:none}

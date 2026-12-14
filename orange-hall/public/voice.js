@@ -26,8 +26,27 @@ export async function speak(index,btn,notice){
    if(token===speechToken){stopSpeech();notice(error.name==='NotAllowedError'?'浏览器限制了播放，请点「朗读」重试。':'朗读暂不可用，请查看文字说明。')}
  }finally{clearTimeout(timeout)}
 }
+let clock, upload, peak=0
+function panel(title='',hint='',live=false){
+ const box=document.querySelector('#listening'),button=document.querySelector('#mic')
+ box.hidden=!title
+ box.classList.toggle('capturing',live)
+ box.querySelector('strong').textContent=title
+ box.querySelector('small').textContent=hint
+ box.querySelector('#level').hidden=!live
+ box.querySelector('#remaining').textContent=live?'剩余 8 秒':''
+ box.querySelector('i').style.transform='scaleX(0)'
+ button.classList.toggle('live',live)
+ button.setAttribute('aria-pressed',String(live))
+ button.setAttribute('aria-label',live?'结束收音':button.title)
+ button.disabled=!!title&&!live
+ document.querySelector('#audio').disabled=!!title
+}
 function end(){
+ clearInterval(clock)
+ panel()
  clearTimeout(timer)
+ if(proc)proc.onaudioprocess=null
  proc?.disconnect()
  src?.disconnect()
  track?.getTracks().forEach(t=>t.stop())
@@ -42,6 +61,7 @@ const boardCall=(action,id,signal)=>fetch('/board-mic/'+action,{
 })
 export function cancelMic(){
  session++
+ upload?.abort()
  if(remote){
    const old=remote
    remote=null
@@ -103,18 +123,33 @@ export async function mic(notice,done){
  const here=session
  if(!recording){
    stopSpeech()
+   notice()
+   panel('正在打开麦克风','首次使用请点「允许」，看到收音提示后再说话。')
    busy=true
    try{
-     const stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,noiseSuppression:true,echoCancellation:true}})
+     // Start the audio context during the tap, before the permission prompt.
+     const audio=ctx=new AudioContext()
+     const resumed=audio.resume().catch(()=>{})
+     timer=setTimeout(()=>{
+       if(session===here){
+         cancelMic()
+         notice('麦克风启动超时，请确认已授权并使用系统浏览器重试。')
+       }
+     },20000)
+     const stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,noiseSuppression:true,echoCancellation:true,autoGainControl:true}})
      if(session!==here){stream.getTracks().forEach(t=>t.stop());return}
      track=stream
-     ctx=new AudioContext()
-     await ctx.resume()
+     await resumed
      if(session!==here)return
+     if(audio.state!=='running')throw new Error('Audio suspended')
+     clearTimeout(timer)
      src=ctx.createMediaStreamSource(stream)
      proc=ctx.createScriptProcessor(4096,1,1)
      parts=[]
+     peak=0
      let voiced=0,quiet=0
+     const meter=document.querySelector('#level i')
+     const hint=document.querySelector('#listening small')
      proc.onaudioprocess=e=>{
        if(!recording || here!==session)return
        const samples=e.inputBuffer.getChannelData(0).slice()
@@ -122,46 +157,69 @@ export async function mic(notice,done){
        let energy=0
        for(const value of samples)energy+=value*value
        const seconds=samples.length/ctx.sampleRate
-       if(energy/samples.length>0.00016){voiced+=seconds;quiet=0}
+       const rms=Math.sqrt(energy/samples.length)
+       peak=Math.max(peak,rms)
+       meter.style.transform='scaleX('+Math.min(1,Math.log10(1+rms*450)/1.8)+')'
+       hint.textContent=stream.getAudioTracks()[0].muted?'麦克风已静音，请检查系统设置。':
+         peak<0.002?'还没检测到声音，请靠近麦克风说话。':'已检测到声音，停顿后自动结束，或点红色方块。'
+       if(rms>0.006){voiced+=seconds;quiet=0}
        else quiet+=seconds
-       if(voiced>0.28 && quiet>1.1){
+       if(voiced>0.28 && quiet>1.4){
          clearTimeout(timer)
          timer=setTimeout(()=>mic(notice,done),0)
        }
      }
      src.connect(proc);proc.connect(ctx.destination)
      recording=true
-     document.querySelector('#mic').classList.add('live')
-     notice('正在听，请说普通话。再点麦克风结束，最长 8 秒。',true)
+     panel('正在收音','请说话，点红色方块结束。',true)
+     const start=performance.now()
+     clock=setInterval(()=>{
+       const elapsed=performance.now()-start
+       document.querySelector('#remaining').textContent='剩余 '+Math.max(0,8-Math.floor(elapsed/1000))+' 秒'
+       if(!parts.length&&elapsed>1200)hint.textContent='尚未收到音频，请检查麦克风是否被其他应用占用。'
+     },200)
      timer=setTimeout(()=>mic(notice,done),8000)
-   }catch{if(session===here){end();notice('无法使用麦克风，请检查授权和设备，或直接打字。')}}
+   }catch(error){
+     if(session===here){
+       end()
+       notice(({NotAllowedError:'没有麦克风权限，请在浏览器网站设置和系统权限中允许录音。',NotReadableError:'麦克风被占用，请关闭其他录音应用后重试。',NotFoundError:'未找到麦克风，请检查音频设备。'})[error.name]||'麦克风启动失败，请换用系统浏览器重试。')
+     }
+   }
    finally{if(session===here)busy=false}
    return
  }
  busy=true
  const rate=ctx.sampleRate/16000
  end()
- notice('正在本机识别…',true)
+ panel('收音结束，正在识别','文字会填入下方输入框，确认后再发送。')
  try{
-   const data=new Float32Array(parts.length*4096)
-   parts.forEach((a,i)=>data.set(a,i*4096))
+   if(!parts.length){notice('没有收到音频，请等音量条出现后再说话，或检查麦克风权限。');return}
+   const data=new Float32Array(parts.reduce((n,a)=>n+a.length,0))
+   let offset=0
+   for(const chunk of parts){data.set(chunk,offset);offset+=chunk.length}
    parts=[]
    const pcm=new Int16Array(Math.min(128000,Math.floor(data.length/rate)))
+   if(pcm.length<5000){notice('录音太短，请等到「正在收音」后说完一句话。');return}
+   if(peak<0.0003){notice('麦克风没有收到声音，请检查静音、权限或蓝牙耳机。');return}
+   const gain=Math.min(6,Math.max(1,0.04/peak))
    for(let i=0;i<pcm.length;i++){
      let sum=0,count=0
      for(let j=Math.floor(i*rate);j<Math.floor((i+1)*rate);j++){sum+=data[j];count++}
-     pcm[i]=Math.round(32767*Math.max(-1,Math.min(1,sum/(count||1))))
+     pcm[i]=Math.round(32767*Math.max(-1,Math.min(1,gain*sum/(count||1))))
    }
-   if(pcm.length<5000){notice('录音太短，请再试一次。');return}
-   const abort=new AbortController(), limit=setTimeout(()=>abort.abort(),16000)
+   const abort=upload=new AbortController(), limit=setTimeout(()=>abort.abort(),30000)
    let r
    try{r=await fetch('/listen',{method:'POST',body:pcm,headers:{'Content-Type':'audio/pcm'},signal:abort.signal})}
    finally{clearTimeout(limit)}
-   if(!r.ok)throw Error()
+   if(here!==session)return
+   if(!r.ok){
+     notice(({403:'语音入口未授权，请用平板专用 HTTPS 链接重新打开。',400:'录音格式不兼容，请换用系统浏览器。',503:'香橙派语音服务繁忙，请稍后重试。'})[r.status]||'语音请求失败，请检查网络。')
+     return
+   }
    const result=await r.json()
    if(here!==session)return
    if(result.text){done(result.text);notice('已转成文字，请确认后发送。')}
-   else notice('没有听清，请靠近麦克风重试，或打字咨询。')
- }catch{if(here===session)notice('语音识别暂不可用，请使用文字输入。')}
- finally{if(here===session)busy=false}
+   else notice(peak<0.006?'收到了音频，但音量偏低，请靠近麦克风。':'收到了声音，但未识别出文字。请用普通话再说一次。')
+ }catch(error){if(here===session)notice(error.name==='AbortError'?'识别超时，请检查 Tailscale 连接后重试。':'无法连接语音服务，请检查网络。')}
+ finally{if(here===session){busy=false;upload=null;panel()}}
 }

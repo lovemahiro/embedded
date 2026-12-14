@@ -23,6 +23,11 @@
     <div id="content"><p>正在打开办事资料…</p></div>
     <div id="composer">
       <div id="notice" role="status" hidden></div>
+      <div id="listening" hidden>
+        <div class="line"><span class="dot"></span><strong role="status"></strong><span id="remaining"></span></div>
+        <div id="level" aria-hidden="true"><i></i></div>
+        <small></small>
+      </div>
       <form>
         <button type="button" id="mic" title="语音输入" aria-label="语音输入"><i data-icon="mic"></i></button>
         <input id="query" enterkeyhint="send" aria-label="输入咨询问题" maxlength="120" autocomplete="off" placeholder="输入问题或点击麦克风说话">

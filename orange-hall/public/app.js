@@ -269,7 +269,7 @@ async function init(){
    $('#mic').title='使用香橙派上的麦克风'
    $('#mic').setAttribute('aria-label',$('#mic').title)
  }
- $('#mic').onclick=()=>mic(notice,s=>{input.value=s;input.focus()})
+ $('#mic').onclick=()=>mic(notice,s=>{input.value=s;input.scrollLeft=0})
  document.addEventListener('keydown',e=>{
    if(e.key==='Escape')openMap(false)
    if(e.target.matches('.counter')&&['Enter',' '].includes(e.key)){e.preventDefault();actions(e)}
@@ -283,6 +283,15 @@ async function init(){
    else if(Date.now()-idle>105000&&!$('#prompt').open)$('#prompt').showModal()
  },1000)
  window.addEventListener('pagehide',()=>{stopSpeech();cancelMic()})
- document.addEventListener('visibilitychange',()=>{if(document.hidden){stopSpeech();cancelMic();notice()}})
+ let interrupted=false
+ document.addEventListener('visibilitychange',()=>{
+   if(document.hidden){
+     interrupted=!$('#listening').hidden
+     stopSpeech();cancelMic();notice()
+   }else if(interrupted){
+     interrupted=false
+     notice('页面切换中断了语音，请再点一次麦克风并保持页面打开。')
+   }
+ })
 }
 init().catch(err=>{console.error(err);content.innerHTML='<p>无法加载服务资料，请检查连接后刷新。</p><button id="retry">重新加载</button>';$('#retry').onclick=()=>location.reload()})
