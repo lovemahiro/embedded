@@ -107,6 +107,13 @@ class CampusTerms:
                 key = tuple(self.pinyin(term))
                 index.setdefault(key, set()).add(term)
         self.terms = {k:next(iter(v)) for k,v in index.items() if len(v)==1}
+        # Search aliases can be misspellings. Resolve ties using an official
+        # window name only if exactly one canonical spelling exists.
+        names = {p["name"] for p in data["places"]}
+        for key, variants in index.items():
+            official = variants & names
+            if len(official) == 1:
+                self.terms[key] = next(iter(official))
         self.sizes = sorted({len(k) for k in self.terms}, reverse=True)
         # Two-syllable words require a nearby subject to avoid general substitutions.
         self.short = [(self.pinyin(word), word, re.compile(context)) for word,context in (
