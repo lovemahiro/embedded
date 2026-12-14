@@ -269,3 +269,4 @@ body.greet-wait header,body.greet-wait main,body.greet-wait footer{opacity:.16;f
 #mic.live svg{display:none}
 #mic.live:before{content:"";width:16px;height:16px;background:white;border-radius:4px}
 #composer:has(#listening:not([hidden])) #notice{display:none}
+#caption{font-size:1.12rem;font-weight:550;line-height:1.55;max-height:3.1em;overflow:auto;margin-top:10px;color:#fff;overflow-wrap:anywhere}

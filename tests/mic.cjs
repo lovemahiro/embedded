@@ -13,6 +13,13 @@ async function test(){
    const page=await browser.newPage({hasTouch:true,isMobile:true,viewport:{width:1024,height:768}})
    await page.goto(url)
    await page.waitForSelector('#questions button')
+   const captions=[]
+   page.on('response', async r=>{
+     if(r.url().endsWith('/listen/partial')&&r.ok()){
+       const data=await r.json().catch(()=>null)
+       if(data?.text)captions.push(data.text)
+     }
+   })
    await page.tap('#mic')
    await page.waitForSelector('#listening.capturing')
    await page.waitForFunction(()=>document.querySelector('#level i').style.transform!=='scaleX(0)')
@@ -20,6 +27,8 @@ async function test(){
    assert.equal(await page.inputValue('#query'),expected,await page.innerText('#notice'))
    assert.ok(await page.isHidden('#listening'))
    assert.ok(await page.isEnabled('#mic'))
+   if(process.env.CHECK_CAPTIONS)assert.ok(captions.length,'expected non-empty interim captions')
+   console.log('partial responses:',captions.length)
    console.log('PASS recording, level display, automatic stop and transcript')
  }finally{await browser.close()}
 }

@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import admin
 import kb
 import speech
+import asr_plus
 import board_mic
 
 PUBLIC = Path(__file__).resolve().parent/"public"
@@ -51,7 +52,10 @@ except Exception as ex:
 
 
 def setup():
-    for name, factory in [("asr", speech.Recognizer), ("tts", speech.Voice)]:
+    for name, factory in [("asr", speech.Recognizer), ("tts", speech.Voice),
+                          ("captions", asr_plus.Captions),
+                          ("terms", lambda: asr_plus.CampusTerms(DATA)),
+                          ("final", lambda: asr_plus.Final(os.getenv("ORANGE_HALL_ASR", "sensevoice")))]:
         try:
             engines[name] = factory()
         except Exception as ex:
@@ -410,7 +414,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, *FILES[path])
         if path == "/health":
             return self.send_json({"places":len(DATA["places"]),"faq":len(DATA["faq"]),
-                                   "asr":"asr" in engines,"tts":"tts" in engines,
+                                   "asr_engine":getattr(engines.get("final"),"name","vosk"),
+                                   "captions":"captions" in engines,"campus_terms":"terms" in engines,
+                                   "asr":"asr" in engines or "final" in engines,"tts":"tts" in engines,
                                    "kb":kb.count(),"db":admin.available(),
                                    "presence":presence_available(),
                                    "llm":llm_ready()})
@@ -495,7 +501,7 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 return self.reply(503)
             return self.send_json({"ok":True})
-        if path != "/listen":
+        if path not in ("/listen","/listen/partial"):
             return self.reply(404)
         port = self.server.server_port
         local = {f"http://localhost:{port}",f"http://127.0.0.1:{port}"}
@@ -509,20 +515,34 @@ class Handler(BaseHTTPRequestHandler):
             size = int(self.headers.get("Content-Length","0"))
         except ValueError:
             size = 0
-        if self.headers.get("Content-Type") != "audio/pcm" or not 0<size<=288000 or size%2:
+        if self.headers.get("Content-Type") != "audio/pcm" or not 0<size<=480000 or size%2:
             return self.reply(400)
         pcm = self.rfile.read(size)
         if len(pcm)!=size:
             return self.reply(400)
-        if "asr" not in engines or not asr_lock.acquire(False):
+        key = self.headers.get("X-Utterance", "")
+        captions = engines.get("captions")
+        if path == "/listen/partial":
+            if not re.fullmatch("[0-9a-f]{32}", key) or size > 128000:
+                return self.reply(400)
+            if not captions:
+                return self.reply(503)
+            try:
+                partial = captions.feed(key, pcm)
+            except Exception:
+                return self.reply(503)
+            return self.send_json({"text":engines["terms"].fix(partial) if "terms" in engines else partial})
+        if captions and key:
+            captions.discard(key)
+        if not asr_lock.acquire(False):
             return self.reply(503)
         try:
-            text = engines["asr"].decode(pcm)
+            result = asr_plus.transcribe(engines, pcm)
         except Exception:
             return self.reply(503)
         finally:
             asr_lock.release()
-        self.send_json({"text":text})
+        self.send_json(result)
 
     def do_DELETE(self):
         prefix = "/admin/api/kb/"

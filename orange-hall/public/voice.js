@@ -26,15 +26,64 @@ export async function speak(index,btn,notice){
    if(token===speechToken){stopSpeech();notice(error.name==='NotAllowedError'?'浏览器限制了播放，请点「朗读」重试。':'朗读暂不可用，请查看文字说明。')}
  }finally{clearTimeout(timeout)}
 }
-let clock, upload, peak=0
+const secondsLimit=15
+let clock, upload, preview, peak=0
+
+function toPCM(chunks,rate,gain){
+ const data=new Float32Array(chunks.reduce((n,a)=>n+a.length,0))
+ let offset=0
+ for(const chunk of chunks){data.set(chunk,offset);offset+=chunk.length}
+ const pcm=new Int16Array(Math.min(16000*secondsLimit,Math.floor(data.length/rate)))
+ for(let i=0;i<pcm.length;i++){
+   let sum=0,count=0
+   for(let j=Math.floor(i*rate);j<Math.floor((i+1)*rate);j++){sum+=data[j];count++}
+   pcm[i]=Math.round(32767*Math.max(-1,Math.min(1,gain*sum/(count||1))))
+ }
+ return pcm
+}
+
+// Send only new samples. A delayed preview must never replace the final text.
+function startPreview(rate){
+ const caption=document.querySelector('#caption')
+ const key=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')
+ const abort=new AbortController()
+ let sent=0,waiting=false,stopped=false
+ caption.hidden=false
+ caption.textContent='实时字幕 · 等待说话'
+ const ticker=setInterval(async()=>{
+   if(waiting||parts.length===sent||peak<0.002)return
+   waiting=true
+   const batch=parts.slice(sent)
+   sent=parts.length
+   const timeout=setTimeout(()=>abort.abort(),3500)
+   try{
+     const response=await fetch('/listen/partial',{method:'POST',signal:abort.signal,
+       headers:{'Content-Type':'audio/pcm','X-Utterance':key},
+       body:toPCM(batch,rate,Math.min(6,Math.max(1,0.04/peak)))})
+     if(!response.ok)throw Error()
+     const result=await response.json()
+     if(!stopped&&result.text){
+       caption.textContent='预览 · '+result.text
+       caption.scrollTop=caption.scrollHeight
+     }
+   }catch{
+     clearInterval(ticker)
+     if(!stopped)caption.textContent='实时字幕暂不可用，录音结束后仍会识别'
+   }finally{waiting=false;clearTimeout(timeout)}
+ },550)
+ return {key,stop(){stopped=true;clearInterval(ticker);abort.abort()}}
+}
+
 function panel(title='',hint='',live=false){
  const box=document.querySelector('#listening'),button=document.querySelector('#mic')
  box.hidden=!title
+ box.querySelector('#caption').hidden=true
+ box.querySelector('#caption').textContent=''
  box.classList.toggle('capturing',live)
  box.querySelector('strong').textContent=title
  box.querySelector('small').textContent=hint
  box.querySelector('#level').hidden=!live
- box.querySelector('#remaining').textContent=live?'剩余 8 秒':''
+ box.querySelector('#remaining').textContent=live?'剩余 15 秒':''
  box.querySelector('i').style.transform='scaleX(0)'
  button.classList.toggle('live',live)
  button.setAttribute('aria-pressed',String(live))
@@ -43,6 +92,7 @@ function panel(title='',hint='',live=false){
  document.querySelector('#audio').disabled=!!title
 }
 function end(){
+ preview?.stop();preview=null
  clearInterval(clock)
  panel()
  clearTimeout(timer)
@@ -105,7 +155,7 @@ async function boardMic(notice,done){
    }
    const result=await response.json()
    if(remote?.id!==id)return
-   if(result.text){done(result.text);notice('已转成文字，请确认后发送。')}
+   if(result.text){done(result.text);notice(result.corrected?'已按校园词表校正，请核对后发送。':'已转成文字，请确认后发送。')}
    else notice('没有听清，请靠近香橙派的麦克风重试。')
  }catch{
    if(remote?.id===id)notice('无法连接香橙派语音服务，请重试。')
@@ -147,7 +197,7 @@ export async function mic(notice,done){
      proc=ctx.createScriptProcessor(4096,1,1)
      parts=[]
      peak=0
-     let voiced=0,quiet=0
+     let voiced=0,quiet=0,noise=0.002
      const meter=document.querySelector('#level i')
      const hint=document.querySelector('#listening small')
      proc.onaudioprocess=e=>{
@@ -162,9 +212,10 @@ export async function mic(notice,done){
        meter.style.transform='scaleX('+Math.min(1,Math.log10(1+rms*450)/1.8)+')'
        hint.textContent=stream.getAudioTracks()[0].muted?'麦克风已静音，请检查系统设置。':
          peak<0.002?'还没检测到声音，请靠近麦克风说话。':'已检测到声音，停顿后自动结束，或点红色方块。'
-       if(rms>0.006){voiced+=seconds;quiet=0}
+       if(rms<noise*2)noise=0.92*noise+0.08*rms
+       if(rms>Math.min(0.025,Math.max(0.004,noise*2.8))){voiced+=seconds;quiet=0}
        else quiet+=seconds
-       if(voiced>0.28 && quiet>1.4){
+       if(voiced>0.28 && quiet>1.65){
          clearTimeout(timer)
          timer=setTimeout(()=>mic(notice,done),0)
        }
@@ -172,13 +223,14 @@ export async function mic(notice,done){
      src.connect(proc);proc.connect(ctx.destination)
      recording=true
      panel('正在收音','请说话，点红色方块结束。',true)
+     preview=startPreview(ctx.sampleRate/16000)
      const start=performance.now()
      clock=setInterval(()=>{
        const elapsed=performance.now()-start
-       document.querySelector('#remaining').textContent='剩余 '+Math.max(0,8-Math.floor(elapsed/1000))+' 秒'
+       document.querySelector('#remaining').textContent='剩余 '+Math.max(0,secondsLimit-Math.floor(elapsed/1000))+' 秒'
        if(!parts.length&&elapsed>1200)hint.textContent='尚未收到音频，请检查麦克风是否被其他应用占用。'
      },200)
-     timer=setTimeout(()=>mic(notice,done),8000)
+     timer=setTimeout(()=>mic(notice,done),secondsLimit*1000)
    }catch(error){
      if(session===here){
        end()
@@ -189,27 +241,18 @@ export async function mic(notice,done){
    return
  }
  busy=true
- const rate=ctx.sampleRate/16000
+ const rate=ctx.sampleRate/16000,key=preview?.key||''
  end()
- panel('收音结束，正在识别','文字会填入下方输入框，确认后再发送。')
+ panel('正在复核语音','字幕可能调整，请确认最终文字后再发送。')
  try{
    if(!parts.length){notice('没有收到音频，请等音量条出现后再说话，或检查麦克风权限。');return}
-   const data=new Float32Array(parts.reduce((n,a)=>n+a.length,0))
-   let offset=0
-   for(const chunk of parts){data.set(chunk,offset);offset+=chunk.length}
+   const pcm=toPCM(parts,rate,Math.min(6,Math.max(1,0.04/peak)))
    parts=[]
-   const pcm=new Int16Array(Math.min(128000,Math.floor(data.length/rate)))
    if(pcm.length<5000){notice('录音太短，请等到「正在收音」后说完一句话。');return}
    if(peak<0.0003){notice('麦克风没有收到声音，请检查静音、权限或蓝牙耳机。');return}
-   const gain=Math.min(6,Math.max(1,0.04/peak))
-   for(let i=0;i<pcm.length;i++){
-     let sum=0,count=0
-     for(let j=Math.floor(i*rate);j<Math.floor((i+1)*rate);j++){sum+=data[j];count++}
-     pcm[i]=Math.round(32767*Math.max(-1,Math.min(1,gain*sum/(count||1))))
-   }
    const abort=upload=new AbortController(), limit=setTimeout(()=>abort.abort(),30000)
    let r
-   try{r=await fetch('/listen',{method:'POST',body:pcm,headers:{'Content-Type':'audio/pcm'},signal:abort.signal})}
+   try{r=await fetch('/listen',{method:'POST',body:pcm,headers:{'Content-Type':'audio/pcm','X-Utterance':key},signal:abort.signal})}
    finally{clearTimeout(limit)}
    if(here!==session)return
    if(!r.ok){
@@ -218,7 +261,7 @@ export async function mic(notice,done){
    }
    const result=await r.json()
    if(here!==session)return
-   if(result.text){done(result.text);notice('已转成文字，请确认后发送。')}
+   if(result.text){done(result.text);notice(result.corrected?'已按校园词表校正，请核对后发送。':'已转成文字，请确认后发送。')}
    else notice(peak<0.006?'收到了音频，但音量偏低，请靠近麦克风。':'收到了声音，但未识别出文字。请用普通话再说一次。')
  }catch(error){if(here===session)notice(error.name==='AbortError'?'识别超时，请检查 Tailscale 连接后重试。':'无法连接语音服务，请检查网络。')}
  finally{if(here===session){busy=false;upload=null;panel()}}

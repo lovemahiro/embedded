@@ -1,5 +1,6 @@
 """Explicitly enabled LAN microphone for a trusted demonstration computer."""
 import os
+import asr_plus
 import re
 import select
 import subprocess
@@ -63,7 +64,7 @@ def handle(handler, engines, asr_lock):
                     task[1].set()
                 task[0].set()
         return handler.send_json({"ok":True})
-    if "asr" not in engines:
+    if "asr" not in engines and "final" not in engines:
         return handler.reply(503)
     if not asr_lock.acquire(False):
         return handler.reply(409)
@@ -78,7 +79,7 @@ def handle(handler, engines, asr_lock):
             notify("录音已结束")
         if cancelled.is_set() or len(pcm)<8000:
             return handler.send_json({"text":""})
-        text = engines["asr"].decode(pcm)
+        text = asr_plus.transcribe(engines, pcm)["text"]
         return handler.send_json({"text":"" if cancelled.is_set() else text})
     except Exception:
         return handler.reply(502)
