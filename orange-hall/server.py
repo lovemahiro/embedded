@@ -499,6 +499,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(404)
         port = self.server.server_port
         local = {f"http://localhost:{port}",f"http://127.0.0.1:{port}"}
+        # Only the explicitly configured private Serve origin may relay tablet audio.
+        tablet = os.environ.get("ORANGE_HALL_TABLET_ORIGIN", "")
+        if tablet.startswith("https://"):
+            local.add(tablet)
         if self.client_address[0] != "127.0.0.1" or self.headers.get("Origin") not in local:
             return self.reply(403)
         try:

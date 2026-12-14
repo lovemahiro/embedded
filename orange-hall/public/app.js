@@ -44,6 +44,17 @@ function openMap(big){
  btn.setAttribute('aria-label',btn.title)
  resetZoom()
 }
+// On Android the keyboard may resize only the visual viewport.
+function fitKeyboard(){
+ const viewport=window.visualViewport
+ const typing=matchMedia('(any-pointer:coarse) and (min-width:601px)').matches &&
+   document.activeElement?.matches('#query,#filter') && (innerHeight-viewport.height>110 || innerHeight<520)
+ document.body.classList.toggle('typing',!!typing)
+ if(typing){
+   document.body.style.setProperty('--visible-height',viewport.height+'px')
+   window.scrollTo(0,0)
+ }
+}
 function setRoute(id){
  selected=id
  resetZoom()
@@ -190,7 +201,7 @@ function render(){
  if($('#read'))$('#read').onclick=read
  setRoute(r.id)
  if(map.classList.contains('big'))openMap(false)
- if(matchMedia('(max-width: 800px)').matches)window.scrollTo(0,0)
+ if(matchMedia('(max-width: 800px), (any-pointer:coarse) and (orientation:portrait)').matches)window.scrollTo(0,0)
 }
 function reset(){
  askId++
@@ -218,7 +229,7 @@ function actions(e){
  case 'shuffle':batch=(batch+1)%batches.length;suggestions();break
  case 'clear':setRoute();break
  case 'prev':askId++;history.pop();active=history.at(-1);stopSpeech();render();break
- case 'map':setRoute(active.result.id);if(matchMedia('(max-width: 800px)').matches)map.scrollIntoView({block:'start'});else openMap(true);break
+ case 'map':setRoute(active.result.id);if(matchMedia('(max-width: 600px)').matches)map.scrollIntoView({block:'start'});else openMap(true);break
  }
 }
 async function init(){
@@ -235,9 +246,25 @@ async function init(){
  $('#audio').onclick=()=>{auto=!auto;stopSpeech();audioState();notice(auto?'已开启自动朗读':'已关闭自动朗读');if(auto)read()}
  $('#full').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen()}catch{notice('当前浏览器不支持全屏显示。')}}
  document.onfullscreenchange=()=>{$('#full').title=document.fullscreenElement?'退出全屏':'全屏显示';$('#full').setAttribute('aria-label',$('#full').title)}
+ if(window.visualViewport){
+   // Keep the target under the finger until click, then dismiss the keyboard.
+   document.addEventListener('mousedown',e=>{
+     if(document.body.classList.contains('typing')&&e.target.closest('button'))e.preventDefault()
+   })
+   document.addEventListener('click',e=>{
+     if(e.target.closest('button')&&document.activeElement?.matches('#filter,#query'))document.activeElement.blur()
+   },true)
+   visualViewport.addEventListener('resize',fitKeyboard)
+   document.addEventListener('focusin',fitKeyboard)
+   document.addEventListener('focusout',()=>requestAnimationFrame(fitKeyboard))
+ }
  $('#reset').onclick=reset
- $('form').onsubmit=e=>{e.preventDefault();ask(input.value)}
- if(!['127.0.0.1','localhost'].includes(location.hostname)){
+ $('form').onsubmit=e=>{e.preventDefault();if(input.value.trim())input.blur();ask(input.value)}
+ if(location.protocol==='https:'){
+   input.placeholder='输入问题，或点麦克风说话'
+   $('#mic').title='使用本机麦克风'
+   $('#mic').setAttribute('aria-label',$('#mic').title)
+ }else if(!['127.0.0.1','localhost'].includes(location.hostname)){
    input.placeholder='输入问题或使用香橙派麦克风'
    $('#mic').title='使用香橙派上的麦克风'
    $('#mic').setAttribute('aria-label',$('#mic').title)

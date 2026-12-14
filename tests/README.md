@@ -7,3 +7,4 @@
 - 在板上用 `PYTHONPATH=orange-hall python3 tests/voice_loop.py 8088` 验证普通话合成到识别。可追加另一服务端口来对比同一段音频。需要已安装的板上语音包和 ffmpeg，不使用真实麦克风。
 - `node tests/browser.cjs http://127.0.0.1:18891` 仅对隔离服务执行，会写测试统计。需要 playwright-core 和 Edge。默认使用 msedge，可用 CHANNEL 指定浏览器。模拟在场状态和一次模型回退，其他步骤请求真实测试服务。检查 20 个窗口、自动朗读 WAV、追问、拒答与重置。
 - 隔离服务示例为 `ORANGE_HALL_DB="$(mktemp -d)/test.db" python3 orange-hall/server.py --port 18891`。运行前确认该端口空闲。不要把测试服务绑定在公网。
+- `node tests/tablet.cjs http://127.0.0.1:18891` 在隔离服务上模拟 8 种触屏尺寸和键盘压缩视口，验证点击地图、缩放、输入发送和指南搜索。依赖与 browser.cjs 相同。

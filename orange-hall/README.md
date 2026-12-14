@@ -138,3 +138,9 @@ systemctl --user enable --now orange-hall.service
 - public/admin.html、admin.css、admin.js 是运营看板，复用 public/style.css 的配色变量。后台不做用户体系，口令只在设置了 ADMIN_TOKEN 时校验。
 - public/voice.js 负责按需录音、转换采样率及回放。server.py 提供静态文件与限定范围的语音接口，speech.py 管理推理。无匹配时引导人工咨询。可识别部分追问，无法自由回答任意问题。
 - 实测覆盖五种浏览器尺寸、全部窗口点选、检索、追问、未知问题、模拟录音及朗读请求。真人普通话准确率、现场播放品质、性能指标和长时间稳定性仍需单独验收。
+
+## 平板触控与语音
+
+横屏可同时查看问答和地图，竖屏可上下浏览。点右上角喇叭启用自动朗读，或点回答旁的「朗读」。播放设备取决于打开页面的浏览器。若系统限制自动播放，请手动点击朗读。
+
+私有 HTTPS 页面在用户点麦克风并授权后采集当前设备的语音，最多 8 秒，识别为文本后需要确认发送。使用 Tailscale Serve 时，服务端在用户级 systemd drop-in 中设置 `Environment=ORANGE_HALL_TABLET_ORIGIN=https://设备域名:8443`，替换成实际私有入口，末尾不加斜杠。只接受本地代理转发且 Origin 匹配的请求。没有配置时默认拒绝远端上传。局域网 HTTP 页仍按原有白名单控制板端拾音。公网访客页不启用此功能。

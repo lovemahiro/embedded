@@ -22,8 +22,8 @@ export async function speak(index,btn,notice){
    play=new Audio(URL.createObjectURL(wav))
    play.onended=()=>{if(token===speechToken)stopSpeech()}
    await play.play()
- }catch{
-   if(token===speechToken){stopSpeech();notice('朗读暂不可用，请查看文字说明。')}
+ }catch(error){
+   if(token===speechToken){stopSpeech();notice(error.name==='NotAllowedError'?'浏览器限制了播放，请点「朗读」重试。':'朗读暂不可用，请查看文字说明。')}
  }finally{clearTimeout(timeout)}
 }
 function end(){
@@ -95,7 +95,7 @@ async function boardMic(notice,done){
  }
 }
 export async function mic(notice,done){
- if(!['127.0.0.1','localhost'].includes(location.hostname))return boardMic(notice,done)
+ if(location.protocol!=='https:'&&!['127.0.0.1','localhost'].includes(location.hostname))return boardMic(notice,done)
  if(busy)return
  if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia){
    notice('浏览器无法访问麦克风，请检查设备权限。');return
@@ -146,7 +146,7 @@ export async function mic(notice,done){
    const data=new Float32Array(parts.length*4096)
    parts.forEach((a,i)=>data.set(a,i*4096))
    parts=[]
-   const pcm=new Int16Array(Math.floor(data.length/rate))
+   const pcm=new Int16Array(Math.min(128000,Math.floor(data.length/rate)))
    for(let i=0;i<pcm.length;i++){
      let sum=0,count=0
      for(let j=Math.floor(i*rate);j<Math.floor((i+1)*rate);j++){sum+=data[j];count++}
