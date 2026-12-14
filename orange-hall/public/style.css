@@ -119,6 +119,11 @@ form button svg{width:1.37rem;height:1.37rem}
 .dest svg{margin-left:.6em}
 .related{margin-top:1em;gap:8px;flex-wrap:wrap;padding-bottom:8px}
 .related button:hover{background:#ffe0ca}
+/* Local model answer: a waiting note that disappears on failure, and the
+   attribution line under a generated reply. */
+.thinking{color:var(--muted);font-size:.95em;margin:.7em 0 0}
+.llmsrc{color:var(--muted);font-size:.86em;margin:.75em 0 0}
+.llmsrc b{color:var(--deep);margin-right:.5em}
 dialog{border:0;color:inherit;border-radius:20px;padding:32px}
 dialog::backdrop{background:#14223570}
 dialog p{margin:20px 0}

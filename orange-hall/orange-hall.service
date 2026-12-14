@@ -6,6 +6,11 @@ After=default.target
 WorkingDirectory=%h/orange-hall
 ExecStart=/usr/bin/python3 -B %h/orange-hall/server.py --bind 0.0.0.0 --port 8088
 Environment=OPENBLAS_NUM_THREADS=1
+# ADMIN_TOKEN comes from ~/.config/orange-hall/admin.env (mode 0600), injected by
+# the admin-auth.conf drop-in's EnvironmentFile=. Never hardcode it here: an
+# Environment= line is overridden by that file anyway, and a second value in the
+# unit only invites confusion about which passphrase is live. The drop-in itself
+# holds no secret and is world-readable.
 Restart=on-failure
 RestartSec=4
 NoNewPrivileges=true

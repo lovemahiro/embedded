@@ -15,7 +15,7 @@
 
 ## 配置电脑远程提问
 
-默认关闭，限可信局域网。用 `systemctl --user edit orange-hall.service` 添加下列设置，替换示例地址和设备名。电脑地址可用 Windows 的 `ipconfig` 查看，设备名在香橙派执行 `pactl list short sources` 获取。使用摄像头或 USB 麦克风输入源。
+默认关闭，限可信局域网。这几项写进 drop-in `~/.config/systemd/user/orange-hall.service.d/board-mic.conf`（`systemctl --user edit orange-hall.service` 生成的就是这类文件，板子上已有一份），**不要写进 `~/orange-hall/orange-hall.service` 主体**：那份是仓库里的模板，drop-in 会覆盖它的同名设置，模板更新时本地改动也不会丢。替换示例地址和设备名。电脑地址可用 Windows 的 `ipconfig` 查看，设备名在香橙派执行 `pactl list short sources` 获取。使用摄像头或 USB 麦克风输入源。
 
 ```ini
 [Service]
@@ -24,7 +24,7 @@ Environment=HALL_MIC_SOURCE=替换为麦克风输入源名称
 ```
 
 保存后运行 `systemctl --user restart orange-hall`。远程端通过香橙派 IPv4 地址访问。服务根据客户端 IP 限制使用，电脑 IP 变化时及时调整或移除此配置，防止原 IP 被其他设备使用。需要安装 parec 和 notify-send。HTTP 传输的识别文字未加密。
-- 咨询历史在本页内存中，未保存访客录音。演示时不要输入个人敏感资料。管理端只记录问题文本与命中结果，不记录 IP、音频或设备标识。没有持续监听访客对话、灯带控制和云端大模型；迎宾只按摄像头画面估计在场人数，不保存图像。
+- 咨询历史在本页内存中，未保存访客录音。演示时不要输入个人敏感资料。管理端只记录问题文本与命中结果，不记录 IP、音频或设备标识。没有持续监听访客对话、没有灯带控制、没有云端大模型：语言模型跑在本机局域网内的演示电脑上（见「本地大模型问答」），访客提问的**文字**会发送到该本地服务用于生成回答，**音频和图像都不发送**；迎宾只按摄像头画面估计在场人数，不保存图像、不做身份识别。模型不可用时自动回退到本地知识库检索，功能不中断。
 
 ## 迎宾与在场感知
 
@@ -52,11 +52,56 @@ Environment=HALL_MIC_SOURCE=替换为麦克风输入源名称
 
 浏览器打开 http://127.0.0.1:8088/admin.html 。页面自上而下是四张概览卡片（总提问、今日提问、独立问题数、命中率）、两张手绘 canvas 图表（热门问题 Top10、24 小时时段分布）、可就地编辑的知识库表格，以及最近 20 条交互。全部资源来自本机，无外部 CDN、无内联脚本。
 
-- 问答检索：前台输入的问题先交给服务端 BM25 检索（`kb.py`，对 hall.json 的 20 个点位与 30 条事项建索引，中文按单字加相邻两字切分，零第三方依赖）。前台优先使用 `guide.js` 的本地词组规则，**本地没有结论时**才采用 `/search` 的检索结果作兜底，因此服务未重启、模型未加载时前台体验不变。
+- 问答检索：前台输入的问题先交给服务端 BM25 检索（`kb.py`，对 hall.json 的 20 个点位与 30 条事项建索引，中文按单字加相邻两字切分，零第三方依赖）。前台优先使用 `guide.js` 的本地词组规则，**本地没有结论时**才采用 `/search` 的检索结果作兜底，因此服务未重启、模型未加载时前台体验不变。检索之后还可以交给本地模型生成一句口语化回答，见「本地大模型问答」。
 - 统计与改写：每次前台提问写入 `~/.local/share/orange-hall/interactions.db`，只存问题文本、命中条目和是否命中。后台修改知识库写入同一数据库的 `kb_overrides` 表，保存后立即重建检索索引，无需重启服务；点「还原」删除改动，条目回落为 hall.json 的原始内容。
-- 配置：数据库位置用 `ORANGE_HALL_DB=/某个路径/interactions.db` 覆盖；后台口令用 `ADMIN_TOKEN=口令` 开启，此时 `/admin/api/*` 必须带 `X-Admin-Token` 请求头，页面会提示输入口令，不设置则不校验（仅限课堂受信局域网）。两者都写在 `systemctl --user edit orange-hall.service` 的 `Environment=` 中。
+- 配置：数据库位置用 `ORANGE_HALL_DB=/某个路径/interactions.db` 环境变量覆盖；后台口令由环境变量 `ADMIN_TOKEN` 控制，实际取值放在 `~/.config/orange-hall/admin.env`（权限 600），由 `~/.config/systemd/user/orange-hall.service.d/admin-auth.conf` 的 `EnvironmentFile=` 注入 —— **口令不写进 unit，也不进仓库**。设置后 `/admin/api/*` 必须带 `X-Admin-Token`，否则 403；页面会提示输入一次，存在 `sessionStorage`。不设置则完全不校验（仅限课堂受信局域网）。
 - 图表是 canvas 手绘的，没有引入图表库；CSP 为 `default-src 'self'`，因此页面不引用外部脚本、也不写内联脚本。
 - 新增或替换 public 下的静态文件后必须重启服务：`systemctl --user restart orange-hall.service`。服务在启动时一次性读取 public 目录。
+
+
+## 本地大模型问答
+
+前台提问除了本地规则与 BM25 检索，还可以由**本机局域网内**的本地模型生成一句口语化回答。模型是 qwen3:8b（Q4_K_M，5.2GB，上下文 40960），由 Ollama 提供，跑在演示用的笔记本电脑上；香橙派经反向 SSH 隧道访问 `http://127.0.0.1:11434`，**全程不经过互联网**。
+
+- 接口：`POST /ask`，请求体 `{"q":"校园卡丢了怎么办","source":"web"}`；`GET /ask?q=...` 用于手工自测，不写统计。返回 `answer`、`sources`、`mode`；成功时另有 `model` 与 `ms`。
+- 流程：先 `kb.search(q, k=3)` 取三条检索结果。**没有命中直接返回 `mode:"no-match"`，不调用模型**——五十条语料撑不起任意问题，服务台里编造的答案比没有答案更糟。有命中才把标题与正文拼成提示词问模型。
+- 模式：`llm` 表示模型回答成功；`fallback` 表示模型不可用（隧道断、超时、返回空、状态码异常），此时 `answer` 为 `null`、`sources` 照旧返回、HTTP 仍是 **200**，前台继续用检索与本地规则回答；`no-match` 表示检索无命中；`busy` 表示上一条还在生成；`empty` 表示问题为空。
+- 并发：8B 模型并发只会互相拖慢，因此用一把锁串行化，等 70 秒仍拿不到锁就返回 `busy`，不排队堆积。超时是连接 3 秒、读取 60 秒——`urlopen` 只能给一个限制，所以这里用 `http.client` 手动 `connect()` 后调 `sock.settimeout()`。
+- 配置（写进 `systemctl --user edit orange-hall.service` 生成的 drop-in，不进 unit 模板）：`ORANGE_HALL_LLM`（默认 `http://127.0.0.1:11434`）、`ORANGE_HALL_LLM_MODEL`（默认 `qwen3:8b`）、`ORANGE_HALL_LLM_TIMEOUT`（默认 60 秒）。`/health` 只增不改，追加 `llm` 字段：2 秒超时探测一次 `GET /api/tags`，结果缓存 30 秒，避免看板轮询把 Ollama 打满。
+- 启动预热：服务启动 3 秒后发一次 `num_predict:1` 的极短请求，把模型载入显存，第一位访客不必等实测 12.28 秒的冷加载（第二次起约 1.04 秒）。隧道没通时这一步静默失败。
+- `think` 必须为 false：qwen3 打开思考通道时 120 个 token 全进 `message.thinking`，`message.content` 为空，前台就没话可说。生成速度实测约 20 tok/s。
+- 前端：`public/llm.js` 监听 `app.js` 渲染完成后派发的 `hall:answered` 事件，**只处理输入框提交的问题**；点按钮得到的路线说明、材料清单和策划好的答案不被改写。请求期间答案区多一行「小橙正在想…」，30 秒没有结果就撤掉这一行、按原样显示，访客不会干等。模型回答会替换正文，但保留「查看路线」按钮和「所需材料」清单。
+- 朗读仍走 `speech.py` 的预设话术（`/voice/<key>`）：板子上的 Piper 只覆盖预设条目，模型生成的句子不送 TTS，所以屏幕上显示模型回答时，朗读播放的是同一问法的预设话术。
+- 隧道在 Windows 侧维护，不在板子上：`C:\Users\77506\orangepi-llm\tunnel.cmd` 由计划任务 `OrangePi-LLM-Tunnel` 启动，维持 `-R 11434:127.0.0.1:11434`。笔记本休眠或 SSH 掉线后隧道会断，此时 `/health` 的 `llm` 变为 false、`/ask` 返回 `fallback`，前台照常可用；隧道恢复后无需重启服务。
+- 自测：`curl -s -X POST 127.0.0.1:8088/ask -d '{"q":"校园卡丢了怎么办"}' -H 'Content-Type: application/json'` 应得到 `mode:"llm"`；把 `ORANGE_HALL_LLM` 指到 `http://127.0.0.1:9` 重启后应得到 `mode:"fallback"` 且 HTTP 200。
+
+
+## 后台口令
+
+口令由环境变量 `ADMIN_TOKEN` 控制，取值放在**仓库之外**的独立文件里。三个位置各管一件事：
+
+| 位置 | 作用 | 权限 |
+| --- | --- | --- |
+| `~/.config/orange-hall/admin.env` | 唯一的真实取值，内容是一行 `ADMIN_TOKEN=<随机串>` | 目录 700、文件 600 |
+| `~/.config/systemd/user/orange-hall.service.d/admin-auth.conf` | 只有一行 `EnvironmentFile=%h/.config/orange-hall/admin.env` | 664，不含秘密 |
+| `~/orange-hall/orange-hall.service` | 服务模板本身，**没有** `ADMIN_TOKEN=` 行 | — |
+
+`EnvironmentFile` 注入的变量会覆盖 unit 里的 `Environment=`，所以把口令写回 unit 不只是多余，还会让人搞不清哪个值在生效。
+
+设置之后，`/admin/api/*` 必须带 `X-Admin-Token` 请求头：缺失或不正确都返回 403，`admin.html` 会弹出输入框，输入一次后存在 `sessionStorage`。`/search`、`/ask`、`/voice/*` 和首页都不需要口令。不设置 `ADMIN_TOKEN` 则完全不校验，只适合课堂受信局域网。
+
+轮换口令：改文件后重启服务即可，不必动 unit。
+
+```sh
+umask 077
+mkdir -p ~/.config/orange-hall
+printf 'ADMIN_TOKEN=%s\n' "$(openssl rand -hex 16)" > ~/.config/orange-hall/admin.env
+systemctl --user restart orange-hall.service
+```
+
+换过口令后要在 `admin.html` 重新输入一次，`sessionStorage` 里存的还是旧值。
+
+**仓库与 unit 内均不含口令，`git log` 里也不应出现**；口令只存在于上面那个 600 的 env 文件里。服务不得暴露到公网。
 
 
 ## 运行及维护
@@ -88,7 +133,8 @@ systemctl --user enable --now orange-hall.service
 
 - public/hall.json 包含三个区域、20 个点位、30 条事项。仅由可信开发者维护，纯文本字段不填 HTML。修改后重启服务并刷新网页。
 - public/guide.js 负责本地词组匹配和基于固定过道的路线，public/map.js 绘制俯视图。服务为预设起点，无实时定位。窗口编号、条目顺序与首页推荐、追问规则及朗读对应，调整编号或增加点位时一同更新 public/app.js、public/guide.js、public/map.js 和 speech.py。
-- kb.py 是零依赖的 BM25 检索（k1=1.5、b=0.75），admin.py 负责 SQLite 统计与知识库改写，两者都只用 Python 标准库。检索在查询侧先剔除「什么／哪里／怎么办」这类疑问词，整句原样命中与窗口编号命中另有加权，避免小语料把疑问句当成主题。server.py 新增 `/catalog`、`/search`、`/admin/api/stats`、`/admin/api/kb` 与 `DELETE /admin/api/kb/<id>`；/health 追加 kb 索引条数与 db 状态。
+- kb.py 是零依赖的 BM25 检索（k1=1.5、b=0.75），admin.py 负责 SQLite 统计与知识库改写，两者都只用 Python 标准库。检索在查询侧先剔除「什么／哪里／怎么办」这类疑问词，整句原样命中与窗口编号命中另有加权，避免小语料把疑问句当成主题。server.py 新增 `/catalog`、`/search`、`/ask`、`/admin/api/stats`、`/admin/api/kb` 与 `DELETE /admin/api/kb/<id>`；/health 追加 kb 索引条数、db 状态、presence 与 llm。
+- public/llm.js 是唯一与本地模型相关的前端文件，只做增强：模型不可用时它一行代码也不生效。它只依赖标准 Fetch 与 AbortController，不引入任何第三方脚本。
 - public/admin.html、admin.css、admin.js 是运营看板，复用 public/style.css 的配色变量。后台不做用户体系，口令只在设置了 ADMIN_TOKEN 时校验。
 - public/voice.js 负责按需录音、转换采样率及回放。server.py 提供静态文件与限定范围的语音接口，speech.py 管理推理。无匹配时引导人工咨询。可识别部分追问，无法自由回答任意问题。
 - 实测覆盖五种浏览器尺寸、全部窗口点选、检索、追问、未知问题、模拟录音及朗读请求。真人普通话准确率、现场播放品质、性能指标和长时间稳定性仍需单独验收。

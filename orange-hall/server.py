@@ -2,11 +2,14 @@
 import argparse
 from functools import lru_cache
 import hmac
+import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import socket
 from threading import Lock, Thread
+import time
 from urllib.parse import parse_qs, unquote, urlsplit
 import admin
 import kb
@@ -67,6 +70,165 @@ def presence_state():
 def presence_available():
     """True only while the sensor runs and its camera delivers frames."""
     return presence_state().get("available") is True
+
+
+# --- Local language model ---------------------------------------------------
+# The desk asks qwen3:8b for a spoken answer. The model runs under Ollama on
+# the demonstration laptop, which the board reaches through a reverse SSH
+# tunnel terminating on 127.0.0.1:11434: nothing leaves the classroom network,
+# and only the question text is sent. Every call here is optional - the desk
+# must keep answering from kb.py alone when the tunnel is down.
+LLM_URL = os.environ.get("ORANGE_HALL_LLM", "http://127.0.0.1:11434").rstrip("/")
+LLM_MODEL = os.environ.get("ORANGE_HALL_LLM_MODEL", "qwen3:8b")
+LLM_CHAT_PATH = "/api/chat"
+LLM_TAGS_PATH = "/api/tags"
+LLM_CONNECT_TIMEOUT = 3.0   # a missing tunnel is known in milliseconds
+try:
+    LLM_TIMEOUT = float(os.environ.get("ORANGE_HALL_LLM_TIMEOUT", "60"))
+except ValueError:
+    LLM_TIMEOUT = 60.0      # read timeout once the model is generating
+LLM_PROBE_TIMEOUT = 2.0     # /health must stay fast, so the probe is short
+LLM_PROBE_TTL = 30.0        # ... and its result is reused for half a minute
+LLM_LOCK_WAIT = 70.0        # a second question may queue behind one generation
+LLM_MAX_TOKENS = 140        # about 60 Chinese characters, measured on device
+LLM_ANSWER_LIMIT = 160      # hard stop: a runaway reply cannot fill the desk
+# Grounded, spoken, undecorated: the reply is shown in the chat bubble and can
+# be read aloud, so lists and markdown notation would read like a form.
+LLM_SYSTEM = ("你是校园服务大厅的助手小橙。只根据给出的资料回答，资料里没有的内容就回答"
+              "“这个我不太清楚，可以到服务台问问”。回答不超过 60 字，口语化，"
+              "不要分点，不要用 1234，不要 markdown，不要重复问题。")
+
+llm_lock = Lock()               # one 8B generation at a time
+llm_probe_lock = Lock()
+_llm_probe = {"ok": False, "at": -1e9}
+
+
+class LlmEmpty(Exception):
+    """The model answered without any text, e.g. it spent the budget thinking."""
+
+
+class LlmStatus(Exception):
+    """The model service answered with a non-200 status."""
+
+
+def elapsed_ms(started):
+    """Whole milliseconds since a time.monotonic() reading."""
+    return int(round((time.monotonic() - started) * 1000))
+
+
+def llm_endpoint(path):
+    """Split ORANGE_HALL_LLM into host, port and a full request path."""
+    parts = urlsplit(LLM_URL)
+    return parts.hostname or "127.0.0.1", parts.port or 80, (parts.path or "").rstrip("/") + path
+
+
+def llm_prompt(question, results):
+    """Fold the retrieved entries into one user message for the model.
+
+    Only the top three entries are used: the whole catalog would push the
+    prompt past usefulness and invite the model to blend unrelated offices.
+    """
+    lines = []
+    for result in results:
+        body = " ".join(str(result.get("text") or "").split())[:220]
+        lines.append("%s %s" % (result.get("title") or result.get("id") or "", body))
+    return "资料：\n" + "\n".join(lines) + "\n问题：" + question
+
+
+def llm_chat(messages, num_predict=LLM_MAX_TOKENS):
+    """POST one non-streaming chat request and return the decoded reply.
+
+    ``think`` must stay false. With thinking enabled qwen3 spends the entire
+    token budget in ``message.thinking`` and ``message.content`` comes back
+    empty, which measured 120 tokens of nothing at a service desk. Connect and
+    read use different timeouts: ``urlopen`` would apply one limit to both.
+    """
+    host, port, path = llm_endpoint(LLM_CHAT_PATH)
+    body = json.dumps({"model": LLM_MODEL, "stream": False, "think": False,
+                       "keep_alive": "30m",
+                       "options": {"temperature": 0.3, "num_predict": int(num_predict)},
+                       "messages": messages}, ensure_ascii=False).encode("utf-8")
+    connection = http.client.HTTPConnection(host, port, timeout=LLM_CONNECT_TIMEOUT)
+    try:
+        connection.connect()
+        if connection.sock is not None:
+            connection.sock.settimeout(LLM_TIMEOUT)
+        connection.request("POST", path, body=body,
+                           headers={"Content-Type": "application/json"})
+        response = connection.getresponse()
+        raw = response.read(1 << 20)
+        status = response.status
+    finally:
+        connection.close()
+    if status != 200:
+        raise LlmStatus("model service replied %d" % status)
+    value = json.loads(raw.decode("utf-8"))
+    if not isinstance(value, dict):
+        raise ValueError("model reply is not an object")
+    return value
+
+
+def llm_answer(question, results):
+    """One grounded answer for the question. Raises on every failure."""
+    reply = llm_chat([{"role": "system", "content": LLM_SYSTEM},
+                      {"role": "user", "content": llm_prompt(question, results)}])
+    message = reply.get("message")
+    text = " ".join(str(message.get("content") or "").split()) if isinstance(message, dict) else ""
+    if not text:
+        raise LlmEmpty("model reply has no content")
+    if len(text) > LLM_ANSWER_LIMIT:
+        text = text[:LLM_ANSWER_LIMIT].rstrip("，,。.、；; ") + "…"
+    return text
+
+
+def llm_reason(error):
+    """Short machine-friendly reason attached to a degraded answer."""
+    if isinstance(error, LlmEmpty):
+        return "empty"
+    if isinstance(error, LlmStatus):
+        return "model-error"
+    if isinstance(error, (TimeoutError, socket.timeout)):
+        return "timeout"
+    if isinstance(error, ConnectionError):
+        return "unreachable"
+    if isinstance(error, (http.client.HTTPException, ValueError, UnicodeDecodeError)):
+        return "bad-reply"
+    return type(error).__name__.lower()[:32]
+
+
+def llm_ready():
+    """True while the local model service answers /api/tags, cached for 30 s."""
+    now = time.monotonic()
+    with llm_probe_lock:
+        if now - _llm_probe["at"] < LLM_PROBE_TTL:
+            return _llm_probe["ok"]
+    host, port, path = llm_endpoint(LLM_TAGS_PATH)
+    ok, connection = False, None
+    try:
+        connection = http.client.HTTPConnection(host, port, timeout=LLM_PROBE_TIMEOUT)
+        connection.request("GET", path)
+        ok = connection.getresponse().status == 200
+    except Exception:
+        ok = False    # a dead tunnel is an answer, not a failure
+    finally:
+        if connection is not None:
+            connection.close()
+    with llm_probe_lock:
+        _llm_probe.update(ok=ok, at=now)
+    return ok
+
+
+def warm_model():
+    """Load the model before the first visitor arrives. Failures stay silent."""
+    time.sleep(3.0)
+    if not llm_lock.acquire(timeout=20.0):
+        return
+    try:
+        llm_chat([{"role": "user", "content": "你好"}], num_predict=1)
+    except Exception:
+        pass    # the desk works without the model; no stack trace on the console
+    finally:
+        llm_lock.release()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -135,6 +297,58 @@ class Handler(BaseHTTPRequestHandler):
                 pass  # Statistics never block an answer.
         return self.send_json({"query":text, "results":results})
 
+    def record(self, text, top, answered, log):
+        """Write one statistics row. Statistics never block an answer."""
+        if not log:
+            return
+        try:
+            admin.log_query(text, top.get("id", ""), top.get("type", ""), answered, "llm")
+        except Exception:
+            pass
+
+    def ask(self, query, log=False):
+        """Answer one question from the retrieved entries, with a way back.
+
+        Retrieval is the floor: without a hit the model is never called, since
+        a fifty entry catalog cannot ground an unrelated question and an
+        invented answer at a service desk is worse than none. Every other
+        outcome - empty question, busy lock, dead tunnel, slow model, empty
+        reply - returns the same degraded shape with HTTP 200, so the front
+        desk keeps working exactly as it does without a model. ``source`` in
+        the request body is accepted for future use; rows are always labelled
+        ``llm`` so the board can tell model traffic apart.
+        """
+        text = " ".join(str(query or "").split())[:200]
+        if not text:
+            return self.send_json({"answer":None, "sources":[], "mode":"empty"})
+        results = kb.search(text, 3)
+        top = results[0] if results else {}
+        sources = [{"id":r["id"], "type":r["type"], "title":r["title"]} for r in results]
+        if not results:
+            self.record(text, top, False, log)
+            return self.send_json({"answer":None, "sources":[], "mode":"no-match"})
+        # Timing starts before the lock, so ``ms`` covers what the visitor
+        # actually waited for, queue included.
+        started = time.monotonic()
+        if not llm_lock.acquire(timeout=LLM_LOCK_WAIT):
+            # Two 8B generations on one machine only halve each other's speed,
+            # so the second question is told to come back instead of queuing.
+            self.record(text, top, False, log)
+            return self.send_json({"answer":None, "sources":sources, "mode":"busy",
+                                   "ms":elapsed_ms(started)})
+        try:
+            answer = llm_answer(text, results)
+        except Exception as error:
+            self.record(text, top, False, log)
+            return self.send_json({"answer":None, "sources":sources,
+                                   "mode":"fallback", "error":llm_reason(error),
+                                   "ms":elapsed_ms(started)})
+        finally:
+            llm_lock.release()
+        self.record(text, top, True, log)
+        return self.send_json({"answer":answer, "sources":sources, "mode":"llm",
+                               "model":LLM_MODEL, "ms":elapsed_ms(started)})
+
     def do_HEAD(self):
         self.do_GET()
 
@@ -146,7 +360,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"places":len(DATA["places"]),"faq":len(DATA["faq"]),
                                    "asr":"asr" in engines,"tts":"tts" in engines,
                                    "kb":kb.count(),"db":admin.available(),
-                                   "presence":presence_available()})
+                                   "presence":presence_available(),
+                                   "llm":llm_ready()})
         if path == "/presence":
             # Read-only passthrough: the sensor writes atomically, so no lock here.
             return self.send_json(presence_state())
@@ -155,6 +370,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/search":
             query = (parse_qs(urlsplit(self.path).query).get("q") or [""])[0]
             return self.search_query(query)
+        if path == "/ask":
+            # Read-only twin of POST /ask for manual testing; it is not logged,
+            # the same way GET /search is not logged.
+            query = (parse_qs(urlsplit(self.path).query).get("q") or [""])[0]
+            return self.ask(query)
         if path == "/admin/api/stats":
             if not self.authorized():
                 return self.reply(403)
@@ -194,6 +414,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(400)
             return self.search_query(payload.get("q",""),
                                      str(payload.get("source") or "web"), True)
+        if path == "/ask":
+            payload = self.read_json(4096)
+            if payload is None:
+                return self.reply(400)
+            return self.ask(payload.get("q",""), True)
         if path == "/admin/api/kb":
             if not self.authorized():
                 return self.reply(403)
@@ -265,5 +490,8 @@ if __name__ == "__main__":
     httpd = ThreadingHTTPServer((args.bind,args.port), Handler)
     if speech.ROOT.exists():
         Thread(target=setup,daemon=True).start()
+    # Pull the model into memory now, so the first visitor does not pay the
+    # measured 12.28 s cold load. Silent whenever the tunnel is down.
+    Thread(target=warm_model,daemon=True).start()
     print(f"Orange Hall on {args.bind}:{args.port}", flush=True)
     httpd.serve_forever()

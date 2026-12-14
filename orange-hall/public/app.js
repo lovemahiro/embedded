@@ -150,6 +150,9 @@ async function ask(raw,result){
  if(history.length>10)history.shift()
  if(input.value.trim()===q)input.value=''
  render()
+ // public/llm.js listens for this and may replace the reply with a local model
+ // answer. No listener, or a listener that fails, leaves the page unchanged.
+ document.dispatchEvent(new CustomEvent('hall:answered',{detail:{q,typed:!result}}))
  if(auto&&$('#read'))read()
 }
 function read(){const b=$('#read');if(b)speak(b.dataset.index,b.querySelector('span'),notice)}
