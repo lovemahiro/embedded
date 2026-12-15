@@ -41,20 +41,3 @@ export function resolve(data, raw, last) {
   if(/丢|遗失|补办/.test(q)&&p.id==='B01'&&!/解挂|找到了/.test(q))return {id:p.id,f:faq[6],more}
   return {id:p.id,f,more,route:route&&!more&&!/补办|挂失|充值|打印成绩|丢了|怎么|申请|缴纳|交学费|登记/.test(q.replace(/怎么走|怎么去/g,''))}
 }
-
-// Window coordinates and route geometry share a single definition.
-// The middle aisle runs north from the south entry. Each counter faces south.
-export function geometry(id){
-  const zone=id[0], n=Number(id.slice(1))-1
-  const row=zone==='A'?0:1+Math.floor(n/3)
-  const x=row===0?100+120*n:(row===3?(zone==='B'?100:700):(zone==='B'?100:460)+120*(n%3))
-  const y=[87,226,348,470][row]
-  const lane=[157,288,410,531][row]
-  const end=y+46
-  const segment=[[400,531],[400,lane],[x,lane],[x,end]].filter((p,i,a)=>!i||p[1]!==a[i-1][1]||p[0]!==a[i-1][0])
-  const dir=x<400?'左':'右'
-  const where=['最里面的横向通道','第二条横向通道','第一条横向通道','入口处'][row]
-  const walk=row===3?'在南入口':('从南入口沿中间过道直行到'+where)
-  const instruction=walk+'，向'+dir+'转，'+id+' 在通道北侧。'
-  return {x,y,row,segment,instruction,dir}
-}

@@ -3,10 +3,13 @@ import {finishVoice} from './voice.js'
 import {attachDialogue} from './dialogue.js'
 
 const kinds=['宿舍报修','失物招领','窗口预约','进度查询']
-const examples=['3号楼502的空调不制冷','在图书馆捡到一把蓝色雨伞','预约明天上午十点去校园卡窗口补办']
+const examples=['3号楼502的空调不制冷','在图书馆捡到一把蓝色雨伞','预约明天上午十点补办校园卡']
 const escape=x=>String(x).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
+// Keep the API's stored field values compatible with previous appointments.
+const title=k=>k==='窗口预约'?'服务预约':k==='办理窗口'?'预约服务':k
+const display=value=>String(value).replace(/^[ABC]\d{2}\s+/,'')
 export const shortcuts='<div class="services">'+kinds.map((k,i)=>
- `<button data-service="${k}">${icon(['wrench','search','clock','doc'][i])}${k}</button>`).join('')+'</div>'
+ `<button data-service="${k}">${icon(['wrench','search','clock','doc'][i])}${title(k)}</button>`).join('')+'</div>'
 
 async function api(op,data={}){
  const r=await fetch('/tickets/'+op,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
@@ -14,12 +17,12 @@ async function api(op,data={}){
  return r.json()
 }
 const receipt=()=>Array.from(crypto.getRandomValues(new Uint8Array(10)),n=>n.toString(16).padStart(2,'0')).join('').toUpperCase()
-const selectOptions=items=>'<option value="">请选择</option>'+items.map(x=>`<option>${escape(x)}</option>`).join('')
+const selectOptions=items=>'<option value="">请选择</option>'+items.map(x=>`<option value="${escape(x)}">${escape(display(x))}</option>`).join('')
 
 export async function openTicket(root,kind,first,notice,hideComposer){
  const $=s=>root.querySelector(s)
  const button=(label,id)=>`<button class="go" id="${id}">${label}</button>`
- root.innerHTML=`<div class="casehead"><button data-tab="home">${icon('back')}首页</button><h2>${kind}</h2><button data-action="finish">结束办理</button></div>
+ root.innerHTML=`<div class="casehead"><button data-tab="home">${icon('back')}首页</button><h2>${title(kind)}</h2><button data-action="finish">结束办理</button></div>
  <div id="work">正在读取业务…</div>`
  const work=$('#work')
  const error=e=>{if(root.isConnected)notice(e.message||'网络异常，请重试')}
@@ -34,9 +37,9 @@ export async function openTicket(root,kind,first,notice,hideComposer){
   if(!root.isConnected)return
   root.stopTurn?.()
   hideComposer()
-  root.innerHTML=`<div class="casehead"><h2>${item.kind} · #${item.id}</h2><button data-action="finish">结束办理</button></div>
-  <div class="receipt"><b>${item.state}</b><p>请保存查询码，凭码可查看详情。离开前请点结束办理。</p><strong>${code.match(/.{4}/g).join(' ')}</strong></div>
-  <p class="caseinfo">${Object.entries(item.fields).map(([k,v])=>escape(k)+' · '+escape(v)).join('<br>')}</p>
+  root.innerHTML=`<div class="casehead"><h2>${title(item.kind)} · #${item.id}</h2><button data-action="finish">结束办理</button></div>
+  <div class="receipt"><b>${item.state}</b><p>仅在本系统有效。请保存查询码，凭码查看详情。离开前请点结束办理。</p><strong>${code.match(/.{4}/g).join(' ')}</strong></div>
+  <p class="caseinfo">${Object.entries(item.fields).map(([k,v])=>escape(title(k))+' · '+escape(k==='办理窗口'?display(v):v)).join('<br>')}</p>
   <ol>${item.history.map(([t,s,n])=>`<li><b>${s}</b>　${t}<p>${escape(n)}</p></li>`).join('')}</ol>
   <div class="casebar">${button('刷新进度','again')}${item.cancel?'<button id="cancelCase">取消申请</button>':''}</div>`
   root.parentNode.scrollTop=0
@@ -68,8 +71,8 @@ export async function openTicket(root,kind,first,notice,hideComposer){
  <p id="next" role="status"></p><p id="heard">试着说「${examples[kinds.indexOf(kind)]}」</p>
  <details id="conversation" hidden><summary>本次对话</summary><ol id="turns"></ol></details></div>
  ${lost?'<details id="lostList"><summary>查看招领公告，申请认领</summary><input id="keyword" placeholder="搜索物品或地点" autocomplete="off"><div id="found"></div></details>':''}
- <div class="casegrid">${keys.map(k=>`<label>${k}${choices[k]?`<select name="${k}">${selectOptions(choices[k])}</select>`:`<input name="${k}" autocomplete="off" maxlength="${['物品','地点','宿舍位置'].includes(k)?32:120}">`}</label>`).join('')}</div>
- <p class="caution">课程演示 · 请勿填写真实个人信息。${lost?'招领受理后公开物品和地点，特征仅供核验。':book?'仅开放未来七天工作日整点，每窗口每时段一人。':''}</p>
+ <div class="casegrid">${keys.map(k=>`<label>${title(k)}${choices[k]?`<select name="${k}">${selectOptions(choices[k])}</select>`:`<input name="${k}" autocomplete="off" maxlength="${['物品','地点','宿舍位置'].includes(k)?32:120}">`}</label>`).join('')}</div>
+ <p class="caution">仅在本系统内登记，不会提交给学校。请勿填写真实个人信息。${lost?'招领受理后公开物品和地点，特征仅供核验。':book?'仅开放未来七天工作日整点，每项服务每时段一人。':''}</p>
  <div class="casebar">${button('确认提交','create')}</div>`
  const field=k=>$('[name="'+k+'"]')
  const values=()=>Object.fromEntries(keys.map(k=>[k,field(k).value.trim()]))

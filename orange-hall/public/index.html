@@ -4,16 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#f5f7fa">
-<title>校园服务大厅 · 小橙</title>
+<title>武理校园助手 · 小橙</title>
 <link rel="stylesheet" href="style.css">
 <link rel="icon" href="logo.svg">
 </head>
 <body>
 <header>
-  <div class="brand"><img src="logo.svg" alt="">校园服务大厅</div>
+  <div class="brand"><img src="logo.svg" alt="">武理校园助手</div>
   <nav aria-label="服务导航">
     <button data-tab="home"><i data-icon="chat"></i>智能咨询</button>
-    <button data-tab="book"><i data-icon="book"></i>办事指南</button>
+    <button data-tab="book"><i data-icon="book"></i>服务目录</button>
     <button data-tab="find"><i data-icon="pin"></i>查找地点</button>
   </nav>
   <div class="tools"><time></time><button id="audio" aria-label="自动朗读"></button><button id="full" aria-label="全屏显示" title="全屏显示"><i data-icon="expand"></i></button></div>
@@ -37,17 +37,31 @@
       </form>
     </div>
   </section>
-  <section id="map" aria-label="大厅导览">
-    <div class="maphead"><h2><i data-icon="map"></i>大厅导览</h2><span class="floor">1F</span>
+  <section id="map" aria-label="校园导览">
+    <div class="maphead"><h2><i data-icon="map"></i>校园导览</h2>
+      <div id="zooms"><button data-zoom="1" aria-label="放大"><i data-icon="plus"></i></button><button data-zoom="-1" aria-label="缩小"><i data-icon="minus"></i></button><button data-zoom="0" aria-label="恢复地图"><i data-icon="focus"></i></button></div>
       <button id="maptoggle" title="放大地图" aria-label="放大地图"><i data-icon="maximize"></i></button>
     </div>
-    <div class="legend"></div>
+    <div class="legend" role="group" aria-label="选择校区">
+      <button data-area="jh">鉴湖</button><button data-area="mf">马房山</button><button data-area="nh">南湖</button>
+    </div>
     <div id="view"><div id="floor"></div></div>
-    <div id="zooms"><button data-zoom="1" aria-label="放大"><i data-icon="plus"></i></button><button data-zoom="-1" aria-label="缩小"><i data-icon="minus"></i></button><button data-zoom="0" aria-label="恢复地图"><i data-icon="focus"></i></button></div>
+    <div class="credits"><span>方位示意 · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap 贡献者</a></span><button id="references">地图资料</button></div>
     <div id="route" aria-live="polite"></div>
   </section>
 </main>
-<footer><span><i data-icon="info"></i>课程演示 · 办事信息参考武汉理工大学公开指南，以学校最新通知为准</span><button id="reset"><i data-icon="refresh"></i>重新开始</button></footer>
+<footer><span><i data-icon="info"></i>办事指南参考武汉理工大学公开资料，工单仅在本系统内流转</span><button id="reset"><i data-icon="refresh"></i>重新开始</button></footer>
+<dialog id="sources" aria-label="校园导览资料">
+<h2>校园导览资料</h2>
+<p>鉴湖为南湖校区北院，南湖图展示南院。马房山包含西院和东院。点位经过简化，校门通行以现场公示为准。</p>
+<a href="https://gis.whut.edu.cn/index.shtml" target="_blank" rel="noopener">武汉理工大学 · 校园地图服务系统 ↗</a>
+<a href="https://alumni.whut.edu.cn/article/10177" target="_blank" rel="noopener">校友会 · 建筑、道路、景观等命名方案征集通知 ↗</a>
+<a href="https://welcome.whut.edu.cn/info/1511/2481.htm" target="_blank" rel="noopener">学校迎新网 · 2026 年迎新交通引导图 ↗</a>
+<a href="https://nic.whut.edu.cn/jszc/202312/P020231227586313784356.pdf" target="_blank" rel="noopener">网络信息中心 · 常见问题解答（PDF）↗</a>
+<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">道路与建筑数据 · OpenStreetMap / ODbL ↗</a>
+<p>地点名称和出入口参考高德地图。迎新期间的通行措施仅适用于通知所列日期。</p>
+<button id="closeSources">返回地图</button>
+</dialog>
 <dialog id="prompt"><h2>还需要帮助吗？</h2><p>为保护隐私，即将清空本次咨询记录。</p><button id="stay">继续咨询</button><button id="leave">结束咨询</button></dialog>
 <script type="application/json" id="catalog">{}</script>
 <script type="module" src="app.js"></script>

@@ -6,11 +6,11 @@ button{cursor:pointer;display:inline-flex;align-items:center;justify-content:cen
 button:hover{color:var(--deep)}
 button:active{transform:scale(.97)}
 button:disabled{cursor:default;color:#a5b1c1}
-button:focus-visible,.counter:focus-visible{outline:3px solid #2b75df;outline-offset:2px}
+button:focus-visible,a:focus-visible{outline:3px solid #2b75df;outline-offset:2px}
 [hidden]{display:none!important}
 button svg,footer svg,h2 svg{width:1.25em;height:1.25em;flex-shrink:0}
 h1,h2,p{margin:0}
-header,nav,.tools,.brand,footer,footer span,.popular,.maphead,.legend,.legend span,.listtitle,.answerTop,.who,.tabs,.filter,#route,.related{display:flex;align-items:center}
+header,nav,.tools,.brand,footer,footer span,.popular,.maphead,.legend,.listtitle,.answerTop,.who,.tabs,.filter,#route,.related{display:flex;align-items:center}
 header{background:white;min-height:clamp(68px,9.6vh,96px);padding:0 3.2%;justify-content:space-between;border-bottom:1px solid var(--edge);position:relative}
 .brand{font-weight:800;font-size:clamp(21px,1.72vw,31px);gap:.5em;letter-spacing:.01em}
 .brand img{width:1.67em;height:1.67em}
@@ -70,23 +70,11 @@ form button svg{width:1.37rem;height:1.37rem}
 .maphead{padding:0 var(--pad);background:white;min-height:clamp(54px,8.7vh,88px);gap:.65em}
 .maphead h2{display:inline-flex;align-items:center;gap:10px}
 .maphead h2 svg{color:var(--orange)}
-.floor{font-family:Arial,sans-serif;font-size:.82em;font-weight:bold;color:#516881;background:#eef3f9;padding:.32em .63em;border-radius:8px}
 #maptoggle{margin-left:auto;background:#f4f7fb}
 .legend{gap:clamp(12px,2vw,42px);justify-content:center;font-weight:550;font-size:.89rem;color:#485971;padding-top:1.8vh}
-.legend span{gap:.5em;padding:3px;border-radius:8px}
-.A{--zone:#6da8ed;--ink:#225b95;--bg:#dfedff}
-.B{--zone:#4cbda4;--ink:#176b60;--bg:#d7f5ef}
-.C{--zone:#a391ea;--ink:#57489d;--bg:#ebe6ff}
-.legend em{width:.87em;height:.87em;background:var(--zone);border-radius:4px}
 #view{flex:1;overflow:auto;overscroll-behavior:contain;margin:1.1vh 0;scrollbar-width:thin}
 #floor{display:flex;align-items:center;justify-content:center}
 #floor>svg{width:94%;height:100%;max-width:100%;user-select:none;overflow:visible;font-family:Arial,"Microsoft YaHei","WenQuanYi Zen Hei",sans-serif}
-.counter{cursor:pointer}
-.counter:hover .outline,.counter[aria-pressed=true] .outline{stroke:var(--orange);stroke-width:4}
-.counter[aria-pressed=true] .surface{fill:#ffebd9;stroke:#ffa36e}
-.counter[aria-pressed=true] text:last-child{fill:#ac410d}
-.trail{animation:travel 1s linear infinite}
-@keyframes travel{to{stroke-dashoffset:-34}}
 #route{gap:.85rem;background:white;min-height:clamp(74px,11.1vh,115px);padding:10px var(--pad);border-top:1px solid var(--edge)}
 #route b{font-size:1rem}
 #route p{color:var(--muted);font-size:.86rem;margin-top:.28em;line-height:1.4}
@@ -106,7 +94,6 @@ form button svg{width:1.37rem;height:1.37rem}
 .list{min-height:0;overflow:auto;padding-bottom:16px;scrollbar-width:thin}
 #content .list{flex-shrink:1}
 .list button{width:100%;min-height:58px;margin-bottom:.55em;padding:.5em .8em;font-size:.94rem}
-.code{color:var(--ink);background:var(--bg);font-weight:bold;padding:.28em .52em;border-radius:7px;font-size:.95em}
 .empty{color:var(--muted);margin-top:1em}
 .question{align-self:flex-end;max-width:90%;background:#ffecd9;padding:.75em 1em;border-radius:18px 18px 3px 18px;overflow-wrap:anywhere;line-height:1.65}
 .who{gap:8px;margin:1.1rem 0 .6rem;font-weight:bold}
@@ -116,7 +103,7 @@ form button svg{width:1.37rem;height:1.37rem}
 .material{background:#f4f7fb;padding:.7em 1em;margin:.85em 0;border-radius:12px;font-size:.92em}
 .material b{display:block}
 .dest{background:#f1f5fa;font-weight:600;margin-top:.65rem}
-.dest svg{margin-left:.6em}
+
 .related{margin-top:1em;gap:8px;flex-wrap:wrap;padding-bottom:8px}
 .related button:hover{background:#ffe0ca}
 /* Local model answer: a waiting note that disappears on failure, and the
@@ -177,10 +164,9 @@ dialog button:first-of-type{color:white;background:#c64512}
  .reply{line-height:1.65}
  .related{margin-top:.65rem}
 }
-/* Presence greeting layers (public/greet.js). Visual only: no speaker on the board. */
+/* Empty hall idle screen (public/greet.js). */
 #greet{position:fixed;inset:0;z-index:6;display:grid;place-items:center;padding:5vh 6vw;text-align:center;transition:opacity .4s ease}
 #greet.greet-attract{background:radial-gradient(circle at 50% 36%,#fffaf4,#fdf1e4 44%,#f7e8d9);cursor:pointer}
-#greet.greet-hello{background:#1b2b4280;pointer-events:none}
 .greetcard{max-width:44rem;background:#fff;border-radius:28px;padding:clamp(26px,3.6vw,48px) clamp(28px,4.4vw,60px);box-shadow:0 18px 60px #31476c26;animation:greetIn .45s ease both}
 #greet.greet-attract .greetcard{background:none;box-shadow:none;padding:0}
 .greetcard img{width:clamp(76px,8.4vw,126px);height:clamp(76px,8.4vw,126px);object-fit:contain;animation:hello .6s ease both}
@@ -194,13 +180,12 @@ body.greet-wait header,body.greet-wait main,body.greet-wait footer{opacity:.16;f
 
 /* Touch displays: keep controls large even if the browser reports a short viewport. */
 @media (any-pointer:coarse){
- button,.counter{touch-action:manipulation}
+ button{touch-action:manipulation}
  .tools button,#maptoggle,#route button,#zooms button,form button{min-width:46px;min-height:46px}
  .popular button,.answerTop button,.who button,.listtitle button,.tabs button,.related button,.dest{min-height:46px}
  input{font-size:16px}
  #content,.list{overscroll-behavior-y:contain}
  #view{overscroll-behavior-y:auto}
- #floor .outline{pointer-events:all}
  #map.big{height:100dvh}
  #composer{padding-block:12px}
  .tools{gap:8px}
@@ -419,3 +404,68 @@ body.doing #map{display:none}
 #handsFree{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 8px;padding-left:12px;background:#e9f7f5;border-radius:14px;color:#126556;font-size:.9rem;font-weight:600}
 #endVoice{min-width:88px;min-height:46px;background:#fff1ed;color:#aa301d;border:1px solid #ecbcaf;border-radius:14px;padding:0 12px;flex-shrink:0}
 @media(max-width:480px){#handsFree{font-size:13px}}
+
+/* 校园导览 */
+#map .maphead{min-height:3.4rem}
+#map #zooms{position:static;display:flex;align-self:center;margin:0 0 0 auto;box-shadow:none;border-radius:12px}
+#map #zooms button{width:2.3rem;height:2.3rem}
+#map #zooms button+button{border:0;border-left:1px solid var(--edge)}
+#maptoggle{margin-left:0}
+#map .legend{padding:0 var(--pad) .55rem;background:white;gap:.38rem}
+.legend button{flex:1;min-height:2.35rem;border-radius:10px;background:#f1f5f9;color:#40546e;white-space:nowrap}
+.legend button:hover{background:#e6eef1}
+.legend button[aria-pressed=true]{background:#146456;color:white;border-color:transparent}
+#map #view{min-height:0;margin:0}
+#map #view{background:#f1f4f5}
+#map #floor>svg{width:100%;height:100%;overflow:hidden;transform:none}
+.poi{cursor:pointer}
+.poi:is(:focus-visible,:hover,[aria-pressed=true]) rect{stroke:white;stroke-width:3;fill:#c34712}
+.poi:is(:focus-visible,:hover,[aria-pressed=true]) text{fill:white}
+.poi[aria-pressed=true] path{stroke:#c34712;stroke-width:4}
+.poi[aria-pressed=true] circle{fill:#e24e13;stroke-width:3;r:10px}
+.credits{display:flex;justify-content:space-between;align-items:center;padding:0 var(--pad);background:#f1f4f5;font-size:.71rem;color:#55667b}
+.credits button{min-height:1.9rem;font-size:.8rem;font-weight:650;color:#146456}
+.credits a{color:inherit}
+#route .location{flex:1}
+#route .amap{font-size:.82rem;color:#125e55;font-weight:600;white-space:nowrap;padding:.65em .8em;border-radius:10px;background:#e2f5ec;text-decoration:none}
+.area-tag{min-width:4em;text-align:center;color:#146456;background:#e2f5ec;font-size:.86em;padding:.4em;border-radius:8px}
+.tabs button{white-space:nowrap;padding-inline:.45em}
+#sources{margin:auto;width:min(92vw,32rem);max-height:85vh;overflow:auto;padding:1.5rem;font-size:.95rem;line-height:1.6}
+#sources a{display:block;padding:.5em 0;color:#146456;text-decoration:none;border-bottom:1px solid var(--edge)}
+#sources a:hover{text-decoration:underline}
+#sources p{margin:1em 0;color:#54667d}
+@media(max-width:1050px){
+ #map #route{gap:8px;padding:8px 12px}
+ #map .legend{padding-inline:12px}
+ #map .maphead{gap:6px;padding-inline:12px}
+ #map .maphead h2{font-size:1rem}
+ #map .pinbox{display:none}
+ #route .amap{padding-inline:.45em}
+ #map #route p{font-size:.8rem}
+}
+@media(max-width:390px),(min-width:801px) and (max-width:940px){
+ #map .maphead h2 svg{display:none}
+ #map #zooms button{min-width:34px;width:34px}
+}
+@media(max-height:700px) and (min-width:801px){
+ #map .maphead{min-height:50px}
+ #map .legend{padding-bottom:5px}
+ #map #route{min-height:62px;padding-block:5px}
+}
+
+/* Service directory */
+.directory h3{margin:.3rem 0 .7rem;display:flex;align-items:center;gap:.7rem;font-size:.94rem;font-weight:650;color:#196659}
+.directory h3::after{content:"";height:1px;flex:1;background:var(--edge)}
+.directory .module-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr));gap:.55rem;margin-bottom:1.35rem}
+.directory .results{grid-template-columns:1fr}
+.directory button{margin:0;min-height:3.15rem;line-height:1.4;font-weight:600;gap:.3rem;padding:.65em .8em;border:1px solid var(--edge);border-radius:11px;background:#f8fafb}
+.directory button:hover,.directory button:focus-visible{color:#146456;border-color:#93c8be;background:#edf8f4}
+.directory small{display:block;margin-top:.25rem;font-size:.86rem;font-weight:400;color:#52647a}
+.service-links{display:flex;gap:.5rem;flex-wrap:wrap}
+.service-links .dest{display:inline-flex;align-items:center;gap:.35em;background:#e4f5ef;color:#125e55;text-decoration:none;line-height:1.4}
+.service-links .dest:hover{background:#c9eae0}
+@media(max-width:1000px){
+ .tabs button{font-size:clamp(13px,1.6vw,15px);padding-inline:.25em}
+}
+
+@media(any-pointer:coarse){.legend button{min-height:44px}}

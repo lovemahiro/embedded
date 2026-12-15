@@ -225,7 +225,7 @@ function drawFlow(canvas,flow){
 
 /* ---------- recent interactions ---------- */
 
-const typeLabel=value=>value==='place'?'点位':value==='faq'?'事项':'—'
+const typeLabel=value=>value==='place'?'服务':value==='faq'?'事项':'—'
 
 function stamp(value){
  const text=String(value||'')
@@ -254,7 +254,7 @@ function rowHtml(item){
   ?field('关键词','aliases',(fields.aliases||[]).join('、'),{placeholder:'多个关键词用逗号分隔',max:200})
   :field('答案','answer',fields.answer,{textarea:true})
    +field('所需材料','needs',fields.needs,{max:120})
-   +field('关联点位','place',fields.place,{max:12})
+   +field('关联服务','place',fields.place,{max:12})
    +field('关键词','aliases',(fields.aliases||[]).join('、'),{placeholder:'可选',max:200})
  return `<tr data-id="${esc(item.id)}" data-type="${item.type}" data-overridden="${item.overridden?'true':'false'}">
   <td><span class="chip ${place?'place':'faq'}">${esc(item.id)}</span>${item.overridden?'<span class="change">已修改</span>':''}</td>
@@ -273,7 +273,7 @@ function renderKb(){
  const faqs=list.filter(item=>item.type==='faq')
  const group=(title,rows)=>`<tr class="group"><td colspan="4">${title} · ${rows.length}</td></tr>`
   +(rows.length?rows.map(rowHtml).join(''):'<tr><td colspan="4" class="empty">没有匹配的条目。</td></tr>')
- $('#kb-body').innerHTML=group('点位',places)+group('事项',faqs)
+ $('#kb-body').innerHTML=group('服务',places)+group('事项',faqs)
  const changed=entries.filter(item=>item.overridden).length
  $('#kb-count').textContent=changed+' 条已修改 / 共 '+entries.length+' 条'
 }
@@ -291,7 +291,7 @@ function readRow(row){
 
 async function saveRow(row){
  const {id,type,payload}=readRow(row)
- if(type==='place'&&!payload.name){flash('点位名称不能为空。');return}
+ if(type==='place'&&!payload.name){flash('服务名称不能为空。');return}
  if(type==='faq'&&!payload.title){flash('事项标题不能为空。');return}
  try{
   await call('/admin/api/kb',{method:'POST',body:JSON.stringify({id,type,payload})})
@@ -335,8 +335,8 @@ async function addEntry(){
  const title=$('#new-title').value.trim()
  const manual=$('#new-id').value.trim()
  const id=kind==='place'?manual.toUpperCase():manual.toUpperCase()||nextFaqId()
- if(kind==='place'&&!id){flash('点位需要填写编号，如 A07。');return}
- if(!title){flash(kind==='place'?'请填写点位名称。':'请填写事项标题。');return}
+ if(kind==='place'&&!id){flash('服务需要填写编号，如 A07。');return}
+ if(!title){flash(kind==='place'?'请填写服务名称。':'请填写事项标题。');return}
  const aliases=$('#new-aliases').value.split(/[,，、\s]+/).filter(Boolean)
  const payload=kind==='place'
   ?{name:title,aliases}
@@ -365,8 +365,8 @@ function renderCases(){
  const rows=cases.filter(x=>(!$('#scope').value||x.kind===$('#scope').value)&&(!$('#pending').checked||x.actions.length))
  $('#countCases').textContent=rows.length+' 笔 · '+rows.filter(x=>x.state==='待受理').length+' 笔待受理'
  $('#queue').innerHTML=rows.map(x=>`<details data-case="${x.id}">
- <summary><b>#${x.id}　${x.kind}</b>　${esc(Object.values(x.fields)[0])}　<span>${x.state}</span></summary>
- <p>${Object.entries(x.fields).map(([k,v])=>esc(k)+' · '+esc(v)).join('<br>')}</p>
+ <summary><b>#${x.id}　${x.kind==='窗口预约'?'服务预约':esc(x.kind)}</b>　${esc(Object.values(x.fields)[0])}　<span>${x.state}</span></summary>
+ <p>${Object.entries(x.fields).map(([k,v])=>esc(k==='办理窗口'?'预约服务':k)+' · '+esc(v)).join('<br>')}</p>
  <ol>${x.history.map(([t,s,n])=>`<li>${t}　${s}　${esc(n)}</li>`).join('')}</ol>
  ${x.actions.length?`<input placeholder="填写处理意见，申请人可见" maxlength="200" aria-label="处理意见">
  ${x.actions.map(state=>`<button class="small" data-state="${state}">${state==='已驳回'?'驳回':(x.state==='待受理'?'受理 · ':'办结 · ')+state}</button>`).join('')}<p role="status"></p>`:''}</details>`).join('')||'暂无工单'

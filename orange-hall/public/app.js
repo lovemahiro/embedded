@@ -1,14 +1,16 @@
 import {shortcuts,openTicket} from './tickets.js'
 import {intent} from './fill.js'
-import {resolve,geometry} from './guide.js'
-import {draw,select} from './map.js'
+import {resolve} from './guide.js'
+import {directory,serviceLinks} from './directory.js'
+import {campuses,pointFor,destinations,matches} from './campus.js'
+import {campusPlan,highlight} from './atlas.js'
 import {icon} from './icons.js'
 import {mic,cancelMic,speak,stopSpeech,continueVoice,finishVoice} from './voice.js'
 const $=q=>document.querySelector(q),all=q=>[...document.querySelectorAll(q)]
 const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
 const norm=s=>String(s||'').toLowerCase().replace(/[\s，。？！、,.!?“”]/g,'')
 const view=$('#view'),content=$('#content'),input=$('#query'),map=$('#map'),route=$('#route')
-let data,tab='home',batch=0,selected,zone='',zoom=1,active,noticeTimer,auto=false,history=[],idle=Date.now()
+let data,tab='home',batch=0,zone='',zoom=1,active,noticeTimer,auto=false,history=[],idle=Date.now()
 const get=id=>data.places.find(p=>p.id===id)
 const resetZoom=()=>setZoom(1)
 function notice(s='',keep=false){
@@ -57,15 +59,56 @@ function fitKeyboard(){
    window.scrollTo(0,0)
  }
 }
-function setRoute(id){
- selected=id
- resetZoom()
- select(id)
- if(!id){
- route.innerHTML='<div class="pinbox">'+icon('pin')+'</div><div><b>当前位置 · 南入口</b><p>点击地图上的窗口，查看办理事项和路线</p></div>';return
+let area='',currentPoint=''
+function switchArea(next){
+ if(area!==next){
+   area=next
+   $('#floor').innerHTML=campusPlan(area)
+   all('[data-area]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.area===area)))
+   resetZoom()
  }
- const p=get(id)
- route.innerHTML=`<div class="pinbox">${icon('arrow')}</div><div><b>南入口 → ${id} ${p.name}</b><p>${geometry(id).instruction}</p></div><button data-action="clear" aria-label="清除路线" title="清除路线">${icon('close')}</button>`
+ showPoint()
+}
+function showPoint(key){
+ const p=pointFor(key)
+ if(p&&area!==p.area)switchArea(p.area)
+ const c=campuses[area]
+ currentPoint=key||''
+ highlight(key)
+ const query='武汉理工大学'+c.name+'校区'+(p?.name||'')
+ const link=p?'https://uri.amap.com/search?city=wuhan&keyword='+encodeURIComponent(query)+'&callnative=0':c.url
+ route.innerHTML=`<div class="pinbox">${icon('pin')}</div><div class="location"><b>${p?c.name+' · '+p.name:c.title}</b><p>${p?p.note:c.address+'，点选地标查看详情。'}</p></div>
+ <a class="amap" href="${link}" target="_blank" rel="noopener">高德地图 ↗</a>${p?'<button data-action="clear" aria-label="清除选中地点">'+icon('close')+'</button>':''}`
+}
+function buildingFor(id){
+ return pointFor(destinations[id]||(id==='C03'?(area==='mf'?'westlib':'lib'):null))
+}
+function setRoute(id){
+ const building=buildingFor(id)
+ if(building)showPoint(building.key)
+ else switchArea(area||'jh')
+}
+function findPoint(p){
+ showPoint(p.key)
+ if(matchMedia('(max-width:800px)').matches)map.scrollIntoView({block:'start'})
+}
+function campusQuestion(q){
+ const clean=norm(q).replace(/武汉理工大学|武理|校区|请问|我想去|怎么去|怎么走|在哪里|在哪儿|在哪边|在哪|在什么地方|怎么到|怎么找|带我去|找一下|导航到|的位置|位置|地图|导览|路线|平面图|^去/g,'')
+ if(!clean)return false
+ const c=Object.keys(campuses).find(k=>[campuses[k].name,k==='nh'?'南湖南院':k==='jh'?'南湖北院':'马区'].includes(clean))
+ const rows=matches(clean)
+ const askingWay=/在哪|去|位置|地图|怎么走|导航|找|路线|在什么地方|怎么到/.test(q)
+ const named=rows.some(p=>[p.name,...p.aliases.split(' ')].includes(clean))
+ if(!c&&(!rows.length||(!askingWay&&(!named||/学生证|网络服务|就业指导|补办/.test(clean)))))return false
+ askId++;stopSpeech();cancelMic();notice();active=null;history=[];input.value=''
+ showList('find')
+ if(c){zone=c;filter();switchArea(c)}
+ else{
+   $('#filter').value=clean;filter()
+   const exact=rows.find(p=>p.name===clean)
+   if(exact||rows.length===1)findPoint(exact||rows[0])
+ }
+ return true
 }
 let placeholder,audioChosen=false
 function service(kind,first='',voice=false){
@@ -102,6 +145,8 @@ function handleText(text,voice=false){
    panel.fill(text);input.value='';notice()
    return
  }
+ if(/^(服务目录|办事指南|全部服务|校园服务)$/.test(norm(text))){input.value='';showTab('book');return}
+ if(campusQuestion(text))return
  const kind=intent(text)
  if(kind){
    if(voice&&auto&&kind!=='进度查询')continueVoice(notice,transcript)
@@ -128,32 +173,45 @@ function suggestions(){
 function home(){
  nav('home')
  active=null
- content.innerHTML=`<div class="welcome"><div><h1>你好，我是<span>小橙</span></h1><p>说出需求，小橙帮你填表或指路</p></div><img src="orange.svg" alt="挥手的小橙"></div>
+ content.innerHTML=`<div class="welcome"><div><h1>你好，我是<span>小橙</span></h1><p>查办事指南，找校园地点</p></div><img src="orange.svg" alt="挥手的小橙"></div>
  ${shortcuts}
  <div class="popular"><h2>常见问题</h2><button data-action="shuffle">${icon('refresh')}换一批</button></div><div id="questions"></div>`
  suggestions()
 }
-function showList(t){
+function showList(t,restore){
  nav(t)
  stopSpeech();cancelMic();notice()
- zone=''
+ zone=restore?.zone||''
  const book=t==='book'
- content.innerHTML=`<div class="listtitle"><h2>${book?'办事指南':'查找地点'}</h2><button data-action="home">${icon('back')}返回咨询</button></div>
- <label class="filter">${icon('search')}<input id="filter" autocomplete="off" placeholder="搜索${book?'事项或材料':'窗口名称或编号'}" aria-label="搜索" maxlength="36"></label>
- <div class="tabs">${['','A','B','C'].map(z=>`<button data-zone="${z}">${data.zones[z]||'全部'}</button>`).join('')}</div><div class="list"></div>`
+ const groups=book?data.zones:Object.fromEntries(Object.entries(campuses).map(([key,c])=>[key,c.name]))
+ content.innerHTML=`<div class="listtitle"><h2>${book?'校园服务目录':'查找地点'}</h2><button data-action="home">${icon('back')}返回咨询</button></div>
+ <label class="filter">${icon('search')}<input id="filter" autocomplete="off" placeholder="搜索${book?'服务、办事指南或所需材料':'校区、楼名、食堂或服务名称'}" aria-label="搜索" maxlength="36"></label>
+ <div class="tabs">${Object.entries({'':'全部',...groups}).map(([key,name])=>`<button data-zone="${esc(key)}">${esc(name)}</button>`).join('')}</div>
+ <div class="list${book?' directory':''}"></div>`
+ $('#filter').value=restore?.term||''
  $('#filter').oninput=filter
  filter()
+ $('.list').scrollTop=restore?.scroll||0
 }
 function filter(){
  const term=$('#filter').value.trim().toLowerCase()
  all('.tabs button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.zone===zone)))
- const book=tab==='book'
- const rows=book?data.faq:data.places
- $('.list').innerHTML=rows.map((r,i)=>{
-   const p=book?get(r.place):r
-   if(!p.id.startsWith(zone)||![p.id,p.name,...p.aliases,r.title,r.needs,...(r.aliases||[])].some(s=>s?.toLowerCase().includes(term)))return ''
-   return `<button ${book?'data-f="'+i+'"':'data-id="'+p.id+'"'}><span class="code ${p.id[0]}">${p.id}</span>${book?r.title:p.name}${icon('next')}</button>`
- }).join('')||'<p class="empty">没有找到匹配项。请换个关键词或选择全部区域。</p>'
+ const list=$('.list')
+ list.scrollTop=0
+ if(tab==='book'){
+   list.innerHTML=directory(data,term,zone)||'<p class="empty">没有匹配的服务，请试试其他关键词或选择全部。</p>'
+   return
+ }
+ const points=matches(term,zone)
+ if(term){
+   for(const p of data.places){
+     if(![p.id,p.name,...p.aliases].some(w=>w.toLowerCase().includes(term)))continue
+     const spot=buildingFor(p.id)
+     if(spot&&(!zone||spot.area===zone)&&!points.includes(spot))points.push(spot)
+   }
+ }
+ list.innerHTML=points.map(p=>`<button data-locate="${p.key}"><span class="area-tag">${campuses[p.area].name}</span>${p.name}${icon('next')}</button>`).join('')||
+   '<p class="empty">没有匹配的地点。查办理方式或材料，请打开服务目录。</p><button data-tab="book">查看服务目录</button>'
 }
 function showTab(t){
  if(tab==='service')input.value=''
@@ -205,6 +263,7 @@ async function ask(raw,result){
  if(!q){notice('请输入想问的问题。');input.focus();return}
  const mine=++askId
  const from=tab
+ const listState=$('#filter')?{zone,term:$('#filter').value,scroll:$('.list').scrollTop}:null
  stopSpeech();cancelMic();notice()
  let found=result||resolve(data,q,active?.result)
  // Structured navigation, follow-ups and explicit refusals stay local.
@@ -216,7 +275,7 @@ async function ask(raw,result){
    if(mine!==askId)return
    if(results)found=merge(results,found)
  }
- active={q,result:found,from}
+ active={q,result:found,from,listState}
  history.push(active)
  if(history.length>10)history.shift()
  if(input.value.trim()===q)input.value=''
@@ -236,20 +295,26 @@ function read(){const b=$('#read');if(b&&!b.disabled)speak(b.dataset.index,b.que
 function render(){
  nav('home')
  const {q,result:r,from}=active
- const p=get(r.id),f=r.f
- const txt=r.hello?'你好！我可以帮你查办理材料、开放时间和窗口路线。试试问“学生证怎么补办？”':r.options?'你想找的是哪一项？':r.outside?'这张地图只覆盖服务大厅一楼。校园内其他地点请到 C07 综合咨询台询问。':'我还没有这方面的可靠资料。你可以换个问法，或到 C07 综合咨询台询问。'
- const place=p?`<button class="dest" data-action="map"><span class="code ${p.id[0]}">${p.id}</span>${p.name} ${icon('map')}查看路线</button>`:''
- const guide=r.entry?'地图下方的橙色标记就是南入口，所有路线都从这里出发。':r.help?'A 区提供教务服务，B 区办理学生事务，C 区提供综合服务。打开办事指南可按区域查看全部事项。':txt
- const details=p?(r.route||!f?`<p>${geometry(p.id).instruction}</p>`:`<p>${f.answer}</p>${!r.hours&&f.place!=='C07'?'<p class="material"><b>所需材料</b>'+f.needs+'</p>':''}`):`<p>${guide}</p>`
- const related=r.options?r.options.map(id=>`<button data-id="${id}">${id} ${get(id).name}</button>`).join(''):p?data.faq.map((a,i)=>a.place===p.id&&(r.route||a!==f)?`<button data-f="${i}">${a.title}</button>`:'').join(''):'<button data-id="C07">去综合咨询台</button><button data-tab="book">查看办事指南</button>'
- const index=r.route||!f?'r'+r.id:data.faq.indexOf(f)
- content.innerHTML=`<div class="answerTop"><button data-action="home">${icon('back')}常见问题</button>${from!=='home'?'<button data-tab="'+from+'">返回列表</button>':history.length>1?'<button data-action="prev">上一问</button>':''}</div>
+ const p=get(r.hours?r.f?.place:r.id),f=r.f||data.faq.find(a=>a.place===p?.id)
+ const txt=r.hello?'你好！可以问我办理材料、开放时间或校园地点。试试问“学生证怎么补办？”':r.options?'你想找的是哪一项？':r.outside?'请在“查找地点”搜索鉴湖、马房山和南湖的校内地标。':'暂时没有这方面的可靠资料。可以换个问法，或打开服务目录。'
+ const building=p?.id==='B01'&&!f?.answer.includes('立德楼')?null:buildingFor(p?.id)
+ const guide=r.entry?'请在校园导览选择校区，点击校门查看方位。':r.help?'服务目录分为教务服务、学生事务和综合服务。选择一项即可查看办理方式和所需材料。':txt
+ const details=f?`<p>${esc(f.answer)}</p>${!r.hours&&f.place!=='C07'&&f.needs?'<p class="material"><b>所需材料</b>'+esc(f.needs)+'</p>':''}`:
+   p?'<p>暂未收录这项服务的办事指南，请以学校或学院的最新通知为准。</p>':`<p>${guide}</p>`
+ const place=building?`<button class="dest" data-action="map" data-point="${building.key}">${icon('map')}${campuses[building.area].name} · ${building.name}</button>`:''
+ const ticket=p?.id==='B03'?'宿舍报修':p?.id==='C05'?'失物招领':null
+ const links=serviceLinks(f?.answer||'')+place+(ticket?`<button class="dest" data-service="${ticket}">${ticket}登记</button>`:'')
+ const related=r.options?r.options.map(id=>`<button data-id="${id}">${esc(get(id).name)}</button>`).join(''):p?data.faq.map((a,i)=>a.place===p.id&&a!==f?`<button data-f="${i}">${esc(a.title)}</button>`:'').join(''):'<button data-id="C07">学生事务大厅</button><button data-tab="book">查看服务目录</button>'
+ const index=data.faq.indexOf(f)
+ content.innerHTML=`<div class="answerTop"><button data-action="home">${icon('back')}常见问题</button>${from!=='home'?'<button data-action="return-list">返回列表</button>':history.length>1?'<button data-action="prev">上一问</button>':''}</div>
  <div class="question">${esc(q)}</div>
- <div class="who"><img src="orange.svg" alt="">小橙${p?`<button id="read" data-index="${index}">${icon('sound')}<span>朗读</span></button>`:''}</div>
- <div class="reply">${details}${place}</div>
+ <div class="who"><img src="orange.svg" alt="">小橙${index>=0?`<button id="read" data-index="${index}">${icon('sound')}<span>朗读</span></button>`:''}</div>
+ <div class="reply">${details}</div>
+ ${links?`<div class="service-links">${links}</div>`:''}
  <div class="related">${related}</div>`
  if($('#read'))$('#read').onclick=read
- setRoute(r.id)
+ if(building)showPoint(building.key)
+ else switchArea(area)
  if(map.classList.contains('big'))openMap(false)
  if(matchMedia('(max-width: 800px), (any-pointer:coarse) and (orientation:portrait)').matches)window.scrollTo(0,0)
 }
@@ -257,31 +322,39 @@ function reset(){
  askId++
  cancelMic();stopSpeech();notice()
  input.value='';history=[];batch=0;active=null
- audioChosen=false;auto=false;audioState();openMap(false);setRoute();home()
+ audioChosen=false;auto=false;audioState();openMap(false);$('#sources').close();switchArea('jh');resetZoom();home()
  $('#prompt').close();idle=Date.now()
  window.scrollTo(0,0)
 }
 function actions(e){
- const b=e.target.closest('button,[data-id]')
+ const b=e.target.closest('button')
  if(!b||!data)return
  const d=b.dataset
+ if(d.area){
+   switchArea(d.area)
+   if(tab==='find'&&$('#filter')){zone=d.area;$('#filter').value='';filter()}
+   return
+ }
+ if(d.locate){findPoint(pointFor(d.locate));return}
  if(d.service)return service(d.service)
  if(d.action==='finish')return reset()
  if(d.tab)return showTab(d.tab)
- if('zone' in d){zone=d.zone;filter();return}
+ if('zone' in d){zone=d.zone;filter();if(tab==='find'&&zone)switchArea(zone);return}
  if('zoom' in d){setZoom(+d.zoom?zoom+.5*Number(d.zoom):1);return}
  if(d.id){
    const p=get(d.id)
-   ask('怎么去'+p.name+'？',{id:p.id,route:true,f:data.faq.find(x=>x.place===p.id)})
+   const f=data.faq.find(x=>x.place===p.id)
+   ask(f?.title||p.name,{id:p.id,f})
    return
  }
  if('f'in d){const f=data.faq[d.f];ask(f.title,{id:f.place,f});return}
  switch(d.action){
  case 'home':askId++;stopSpeech();cancelMic();notice();history=[];home();setRoute();break
  case 'shuffle':batch=(batch+1)%batches.length;suggestions();break
- case 'clear':setRoute();break
+ case 'clear':switchArea(area);break
  case 'prev':askId++;history.pop();active=history.at(-1);stopSpeech();render();break
- case 'map':setRoute(active.result.id);if(matchMedia('(max-width: 600px)').matches)map.scrollIntoView({block:'start'});else openMap(true);break
+ case 'return-list':askId++;showList(active.from,active.listState);break
+ case 'map':showPoint(d.point);if(matchMedia('(max-width: 600px)').matches)map.scrollIntoView({block:'start'});else openMap(true);break
  }
 }
 async function init(){
@@ -290,8 +363,16 @@ async function init(){
  data=JSON.parse(document.querySelector('#catalog').textContent)
  if(!data.places)data=await (await fetch('hall.json')).json()
  data=await catalogue(data)
- $('#floor').innerHTML=draw(data)
- $('.legend').innerHTML=Object.entries(data.zones).map(([z,s])=>`<span class="${z}"><em></em>${z} ${s}</span>`).join('')
+ $('#references').onclick=()=>$('#sources').showModal()
+ $('#closeSources').onclick=()=>$('#sources').close()
+ const locate=e=>{
+   const marker=e.target.closest('[data-poi]')
+   if(marker)showPoint(marker.dataset.poi)
+ }
+ $('#floor').addEventListener('click',locate)
+ $('#floor').addEventListener('keydown',e=>{
+   if(e.target.matches('[data-poi]')&&['Enter',' '].includes(e.key)){e.preventDefault();locate(e)}
+ })
  home();setRoute();resetZoom()
  document.addEventListener('click',actions)
  $('#maptoggle').onclick=()=>openMap(!map.classList.contains('big'))
@@ -333,14 +414,13 @@ async function init(){
    }
  })
  document.addEventListener('keydown',e=>{
-   if(e.key==='Escape')openMap(false)
-   if(e.target.matches('.counter')&&['Enter',' '].includes(e.key)){e.preventDefault();actions(e)}
+   if(e.key==='Escape'&&!$('#sources').open)openMap(false)
  })
  for(const type of ['pointerdown','keydown','input','wheel','touchmove'])document.addEventListener(type,()=>idle=Date.now(),{passive:true})
  $('#stay').onclick=()=>{$('#prompt').close();idle=Date.now()}
  $('#leave').onclick=reset
  setInterval(()=>{
-   if(!active&&!input.value&&!selected&&tab==='home'&&!auto&&!map.classList.contains('big'))return
+   if(!active&&!input.value&&!currentPoint&&area==='jh'&&!$('#sources').open&&tab==='home'&&!auto&&!map.classList.contains('big'))return
    if(Date.now()-idle>120000)reset()
    else if(Date.now()-idle>105000&&!$('#prompt').open)$('#prompt').showModal()
  },1000)

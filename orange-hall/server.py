@@ -220,7 +220,7 @@ LLM_MAX_TOKENS = 140        # about 60 Chinese characters, measured on device
 LLM_ANSWER_LIMIT = 160      # hard stop: a runaway reply cannot fill the desk
 # Grounded, spoken, undecorated: the reply is shown in the chat bubble and can
 # be read aloud, so lists and markdown notation would read like a form.
-LLM_SYSTEM = ("你是校园服务大厅的助手小橙。只根据给出的资料回答，资料里没有的内容就回答"
+LLM_SYSTEM = ("你是武理校园助手小橙。只根据给出的资料回答，资料里没有的内容就回答"
               "“这个我不太清楚，可以到服务台问问”。回答不超过 60 字，口语化，"
               "不要分点，不要用 1234，不要 markdown，不要重复问题。")
 
@@ -255,9 +255,9 @@ def llm_prompt(question, results):
     catalog = {e["id"]: e["fields"] for e in kb.items()}
     fields = catalog.get(faq["id"], {})
     office = catalog.get(place, {}).get("name", "")
-    return (f"事项：{faq['title']}，服务窗口：{office}。"
+    return (f"事项：{faq['title']}，服务类别：{office}。"
             f"办理说明：{fields.get('answer','')} 材料：{fields.get('needs','')}。"
-            "保留办理平台、窗口名称和关键步骤。只在问材料时列出所需证件。"
+            "保留办理平台、实际地点和关键步骤。不要编造窗口编号或路线。只在问材料时列出所需证件。"
             f"问题：{question}")
 
 
@@ -503,7 +503,7 @@ class Handler(BaseHTTPRequestHandler):
             sources = [r for r in sources if r["id"] == faq["id"]]
         elif top["type"] == "place":
             self.record(text, top, True, log)
-            return self.send_json({"mode":"route", "answer":top["id"] + " " + top["title"],
+            return self.send_json({"mode":"route", "answer":top["title"],
                                    "sources":sources[:1]})
         # Do not let paraphrasing remove an exception or add a document.
         materials = ASKS_MATERIALS.search(text)

@@ -168,8 +168,8 @@ function paint() {
   const bars = flow.steps.map(row =>
     `<span class="${row.n <= step ? 'on' : ''}"></span>`).join('')
   const place = item.place
-    ? `<div class="flowplace"><span class="code ${esc(item.place[0])}">${esc(item.place)}</span><span>${esc(placeName(item.place))}</span>
-      <button class="flowgoto" data-flow="map">${icon('map')}在地图上查看路线</button></div>`
+    ? `<div class="flowplace"><span>${esc(placeName(item.place))}</span>
+      <button class="flowgoto" data-flow="map">${icon('map')}查看办理地点</button></div>`
     : ''
   content.scrollTop = 0
   content.innerHTML = `<div class="flow" aria-label="${esc(flow.title)}流程">
@@ -249,7 +249,7 @@ function showRoute() {
   try {
     const api = window.hallMap
     if (!api || typeof api.setRoute !== 'function') {
-      notify('地图暂不可用，可以到 C07 综合咨询台问路。')
+      notify('地图暂不可用，请参考本步骤的地点说明。')
       return
     }
     api.setRoute(id)

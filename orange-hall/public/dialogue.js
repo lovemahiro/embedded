@@ -134,7 +134,7 @@ export function attachDialogue({root,kind,options,field,values,slots,notice}){
   const after=values()
   const partial=(!after.宿舍位置&&(memo.unit||memo.block))||(!after.预约时间&&(memo.date||memo.time||memo.invalid))
   let prefix=''
-  if(changed.length&&keys.some(k=>!field(k).value))prefix='已填好'+changed.join('、')+'。'
+  if(changed.length&&keys.some(k=>!field(k).value))prefix='已填好'+changed.map(k=>k==='办理窗口'?'预约服务':k).join('、')+'。'
   else if(!changed.length&&!partial&&!skip)prefix=turns.childElementCount===1?'好的。':'还没听清。'
   show(true,prefix)
   record('小橙 · '+$('#next').textContent)

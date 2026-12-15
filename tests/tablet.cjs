@@ -15,12 +15,12 @@ async function run(){
    const info=await p.evaluate(()=>({
     width:document.body.scrollWidth,
     overflow:document.querySelector('#content').scrollHeight-document.querySelector('#content').clientHeight,
-    counter:Math.round(document.querySelector('.counter').getBoundingClientRect().height),
+    campus:Math.round(document.querySelector('[data-area=jh]').getBoundingClientRect().height),
     send:document.querySelector('#send').getBoundingClientRect().height
    }))
    console.log(width,height,info)
    assert.equal(info.width,width)
-   assert.ok(info.counter>=44)
+   assert.ok(info.campus>=44)
    assert.equal(info.overflow,0)
    assert.ok(info.send>=44)
    await p.tap('#questions button[data-f="6"]')
@@ -29,8 +29,8 @@ async function run(){
    await p.tap('[data-zoom="1"]')
    await p.tap('[data-zoom="0"]')
    await p.tap('#maptoggle')
-   await p.tap('.counter[data-id="A02"]')
-   await p.waitForSelector('.counter[data-id="A02"][aria-pressed=true]')
+   await p.tap('[data-area="jh"]')
+   await p.waitForSelector('[data-area="jh"][aria-pressed=true]')
    await p.tap('#query')
    await p.fill('#query','学生证补办材料')
    await p.setViewportSize({width,height:390})
@@ -39,11 +39,12 @@ async function run(){
    assert.ok(rect.y+rect.height<=390)
    await p.tap('#send')
    await p.setViewportSize({width,height})
-   await p.waitForSelector('.counter[data-id="B04"][aria-pressed=true]')
+   await p.waitForSelector('.poi[data-poi="lide"][aria-pressed=true]')
    await p.tap('[data-tab=book]')
    await p.fill('#filter','退宿')
    await p.tap('.list button')
-   await p.waitForSelector('.counter[data-id="B03"][aria-pressed=true]')
+   await p.waitForSelector('.reply')
+   assert.match(await p.innerText('.question'),/退宿/)
    assert.deepEqual(errors,[])
    await p.close()
   }

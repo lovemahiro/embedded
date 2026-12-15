@@ -92,13 +92,4 @@ def phrases(data):
             for a,b in [("8:30","八点半"),("11:30","十一点半"),("14:30","两点半"),("17:30","五点半")]:
                 txt = txt.replace(a,b)
         result[str(n)] = txt
-    for p in data["places"]:
-        code = p["id"]
-        n = int(code[1:])-1
-        row = 0 if code[0]=="A" else 1+n//3
-        left = n<3 if row==0 else code[0]=="B"
-        direction = "左" if left else "右"
-        start = "从南入口沿中间过道直行到" + ["最里面的","第二条","第一条"][row] + "横向通道" if row<3 else "在南入口"
-        number = code[0] + "区，" + str(n+1) + "号窗口"
-        result["r"+code] = f'{start}，向{direction}转。{p["name"]}在通道北侧，{number}。'
     return result

@@ -15,13 +15,11 @@ function sourceLine(sources){
   return ids.length ? '参考 ' + ids.join('、') : ''
 }
 
-// Replace the prose of the reply with the model's answer, but keep the
-// structured parts retrieval already produced: the route button and the
-// material list stay, so the map and the checklist remain one tap away.
+// Keep the material checklist. Service links live outside the reply.
 function decorate(target, body){
   const answer = String(body.answer || '').trim()
   if(!answer) return
-  const keep = [...target.children].filter(node => node.matches('[data-action="map"],.material'))
+  const keep = [...target.children].filter(node => node.matches('.material'))
   target.innerHTML = `<p>${esc(answer)}</p>
     <p class="llmsrc"><b>由小橙智能回答</b>${esc(sourceLine(body.sources))}</p>`
   keep.forEach(node => target.appendChild(node))

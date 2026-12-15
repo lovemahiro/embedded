@@ -101,7 +101,7 @@ def perform(db, op, body, places):
         slot = None
         if kind == "窗口预约":
             if fields["办理窗口"] not in places or fields["预约时间"] not in schedule():
-                raise ValueError("请重新选择有效的窗口和时间")
+                raise ValueError("请重新选择有效的服务和时间")
             slot = fields["办理窗口"].split()[0] + "|" + fields["预约时间"]
         if "关联招领单" in fields:
             target = db.execute("SELECT * FROM tickets WHERE id=? AND state='核验中'",

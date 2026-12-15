@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#f5f7fa">
-<title>运营看板 · 校园服务大厅</title>
+<title>运营看板 · 武理校园助手</title>
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="admin.css">
 <link rel="icon" href="logo.svg">
 </head>
 <body class="admin">
 <header>
-  <div class="brand"><img src="logo.svg" alt="">校园服务大厅 · 运营看板</div>
+  <div class="brand"><img src="logo.svg" alt="">武理校园助手 · 运营看板</div>
   <nav aria-label="看板导航">
     <button data-jump="summary" aria-current="page">概览</button>
     <button data-jump="cases">业务办理</button>
@@ -35,7 +35,7 @@
   </section>
   <section id="cases" class="panel">
     <div class="panelhead"><h2>业务办理</h2><span id="countCases" class="stamp"></span>
-    <select id="scope" aria-label="业务筛选"><option value="">全部业务</option><option>宿舍报修</option><option>失物招领</option><option>窗口预约</option></select>
+    <select id="scope" aria-label="业务筛选"><option value="">全部业务</option><option>宿舍报修</option><option>失物招领</option><option value="窗口预约">服务预约</option></select>
     <label><input type="checkbox" id="pending"> 仅未办结</label>
     <button class="small" id="reloadCases">刷新工单</button></div>
     <div id="queue"></div>
@@ -59,10 +59,10 @@
     <div class="newentry">
       <h3>新增条目</h3>
       <div class="newgrid">
-        <label>类型<select id="new-type"><option value="place">点位</option><option value="faq">事项</option></select></label>
-        <label>编号<input id="new-id" autocomplete="off" placeholder="点位如 A07；事项留空自动编号" maxlength="24"></label>
+        <label>类型<select id="new-type"><option value="place">服务</option><option value="faq">事项</option></select></label>
+        <label>编号<input id="new-id" autocomplete="off" placeholder="服务如 A07；事项留空自动编号" maxlength="24"></label>
         <label>名称 / 标题<input id="new-title" autocomplete="off" maxlength="60"></label>
-        <label class="faqonly">关联点位<input id="new-place" autocomplete="off" placeholder="如 B01" maxlength="12"></label>
+        <label class="faqonly">关联服务<input id="new-place" autocomplete="off" placeholder="如 B01" maxlength="12"></label>
         <label class="wide faqonly">答案<textarea id="new-answer" rows="2" maxlength="400"></textarea></label>
         <label class="faqonly">所需材料<input id="new-needs" autocomplete="off" maxlength="120"></label>
         <label class="wide">关键词<input id="new-aliases" autocomplete="off" placeholder="多个关键词用逗号分隔" maxlength="200"></label>

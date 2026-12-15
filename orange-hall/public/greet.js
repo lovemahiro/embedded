@@ -1,8 +1,5 @@
-// Presence-driven greeting for the hall tablet. Reads /presence (written by
-// presence.py) and layers three states over the existing page: an attract
-// screen while the hall stays empty, a short hello when a visitor arrives, and
-// the normal interface otherwise. Visual only: the board has no audio output.
-//
+// Show the idle screen only when the hall is empty. On arrival, return
+// directly to the active page without covering it with a greeting.
 // Everything here is clock-independent on purpose. The board has no RTC and no
 // NTP, so a phone or laptop on the LAN may sit minutes away from the sensor's
 // clock. Timestamps from the state file are therefore only compared for
@@ -12,66 +9,29 @@ const FRESH_MS=15000       // no new "updated" value for this long = sensor gone
 const ATTRACT_EMPTY_MS=45000
 const RETREAT_EMPTY_MS=90000  // after a visitor left, wait longer before attracting
 const QUIET_MS=45000       // never cover a screen somebody is touching
-const GREET_MS=4200
 const CONFIRM_POLLS=2      // one sample never flips a state: Haar flickers
-const IDLE_HINT='轻触屏幕，小橙在这里帮你查材料、找窗口'
-const SOLO_HINT='我是小橙，可以帮你查材料、找窗口'
-const MANY_HINT='请依次上前，小橙一个一个帮你们办'
 
 const $=q=>document.querySelector(q)
-let mode='normal', seen=false, everGreeted=false
-let lastAction=Date.now(), hideTimer=0
+let seen=false, hadVisitor=false
+let lastAction=Date.now()
 let idleSince=Date.now()   // local clock; 0 while somebody stands here
 let stamp=null, stampAt=Date.now()   // change detector for the sensor heartbeat
 let herePolls=0, awayPolls=0
 
 const layer=document.createElement('div')
 layer.id='greet'
-layer.className='greet'
+layer.className='greet greet-attract'
 layer.hidden=true
-layer.innerHTML='<div class="greetcard"><img src="orange.svg" alt=""><p class="greetline"></p><p class="greethint"></p></div>'
+layer.innerHTML='<div class="greetcard"><img src="orange.svg" alt=""><p class="greetline">欢迎使用武理校园助手</p><p class="greethint">轻触屏幕，小橙在这里帮你查材料、找地点</p></div>'
 document.body.append(layer)
-const line=layer.querySelector('.greetline'),hint=layer.querySelector('.greethint')
 
-function partOfDay(hour=new Date().getHours()){
- if(hour<11)return '早上好'
- if(hour<18)return '下午好'
- return '晚上好'
-}
-function paint(text,tip){
- line.textContent=text
- hint.textContent=tip
- hint.hidden=!tip
-}
-// The attract layer is the only one that takes input; the hello floats above a
-// page that stays usable, so a tap during those four seconds is never lost.
 function showAttract(){
- clearTimeout(hideTimer)
- mode='attract'
  document.body.classList.add('greet-wait')
- layer.className='greet greet-attract'
  layer.hidden=false
- paint('欢迎来到校园服务大厅',IDLE_HINT)
  const prompt=$('#prompt')
  if(prompt&&prompt.open)prompt.close()
 }
-function showGreeting(count){
- clearTimeout(hideTimer)
- mode='greet'
- everGreeted=true
- document.body.classList.remove('greet-wait')
- layer.className='greet greet-hello'
- layer.hidden=false
- paint(`${partOfDay()}${count>1?'，欢迎各位':'，欢迎'}！`,count>1?MANY_HINT:SOLO_HINT)
- hideTimer=setTimeout(()=>{
-   if(mode!=='greet')return
-   mode='normal'
-   layer.hidden=true
- },GREET_MS)
-}
 function clear(){
- clearTimeout(hideTimer)
- mode='normal'
  layer.hidden=true
  document.body.classList.remove('greet-wait')
 }
@@ -103,8 +63,8 @@ function apply(state){
    herePolls=0
  }
  if(herePolls>=CONFIRM_POLLS){
-   if(mode==='attract')clear()
-   if(!seen)showGreeting(Math.max(1,Number(state.count||0)))
+   if(!layer.hidden)clear()
+   hadVisitor=true
    seen=true
    idleSince=0
    return
@@ -112,8 +72,8 @@ function apply(state){
  if(awayPolls<CONFIRM_POLLS)return   // a single flickering sample changes nothing
  if(seen||!idleSince)idleSince=now   // the empty stretch starts now
  seen=false
- if(mode!=='normal')return
- if(emptyFor()<(everGreeted?RETREAT_EMPTY_MS:ATTRACT_EMPTY_MS))return
+ if(!layer.hidden)return
+ if(emptyFor()<(hadVisitor?RETREAT_EMPTY_MS:ATTRACT_EMPTY_MS))return
  if(now-lastAction<QUIET_MS)return
  showAttract()
 }
@@ -130,12 +90,12 @@ async function poll(){
  apply(await read())
  // A stale "still need help?" dialog would sit on the attract screen; drop it.
  const prompt=$('#prompt')
- if(mode==='attract'&&prompt?.open)prompt.close()
+ if(!layer.hidden&&prompt?.open)prompt.close()
 }
 // A tap on the attract layer only wakes the screen; the second tap reaches the
 // button underneath. Same event types as app.js so both idle clocks agree.
 layer.addEventListener('click',()=>{
- if(mode!=='attract')return
+ if(layer.hidden)return
  lastAction=Date.now()
  clear()
 })
