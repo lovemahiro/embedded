@@ -53,6 +53,10 @@ async function run(){
   await send('不是三号楼，是四号楼')
   assert.equal(await field('宿舍位置').inputValue(),'4号楼502室')
   await p.tap('[data-action=finish]')
+  await send('我在南湖图书馆门口捡到一把蓝色雨伞')
+  await p.waitForSelector('#create:enabled')
+  assert.equal(await field('地点').inputValue(),'南湖图书馆门口')
+  await p.tap('[data-action=finish]')
   let release
   await p.route('**/tickets/interpret',async route=>{
    await new Promise(resolve=>{release=resolve})

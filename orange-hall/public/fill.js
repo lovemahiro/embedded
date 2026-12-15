@@ -1,3 +1,4 @@
+import {points,campuses} from './campus.js'
 // Only ambiguous utterances go to the board's local interpretation endpoint.
 // The mutable draft, pending date/room and dialogue belong to one form.
 export function intent(text){
@@ -89,12 +90,19 @@ export function extract(kind,text,options,previous,memo={}){
   const item=q.match(/校园卡|学生证|公交卡|身份证|钥匙串?|手机|钱包|水杯|保温杯|书包|背包|电脑|平板|蓝牙耳机|耳机|眼镜|雨伞|手表|书本|充电宝|笔袋|篮球|伞/)
   const site=q.match(/((?:[东西南北]区|第?[一二三四五六七八九0-9]{1,3}|[东西南北])?(?:图书馆|食堂|操场|体育馆|教学楼|宿舍楼|实验楼|校门|教室|服务大厅|超市|广场|餐厅|[0-9]+号楼|车站)(?:门口|附近|旁边|[一二三四五\d]楼)?)/)
   if(item)fields.物品=item[0]
-  if(site)fields.地点=site[1]
+  const landmark=points.filter(p=>p.name.length>=3&&q.includes(p.name))
+    .sort((a,b)=>b.name.length-a.name.length)[0]
+  if(landmark){
+   const full=campuses[landmark.area].name+landmark.name
+   const name=q.includes(full)?full:landmark.name
+   const suffix=q.split(name)[1].match(/^(门口|附近|旁边|[一二三四五六七八九十0-9]+楼)?/)?.[0]
+   fields.地点=name+suffix
+  }else if(site)fields.地点=site[1]
   if(/色|图案|印有|上面|特征|品牌|刻着|贴纸|标记/.test(q))fields.特征说明=reply
   if(!/^(?:我要|我想|我|是)?(?:失物招领|寻物|招领|捡到的?|捡到了|拾到的?|丢了|丢的|捡的|捡了)$/.test(q)){
    if(!item&&(!site||fields.登记类型))free.push('物品')
-   if(!site&&(!item||/在/.test(q)))free.push('地点')
-   if(!site&&!item)free.push('特征说明')
+   if(!fields.地点&&(!item||/在/.test(q)))free.push('地点')
+   if(!fields.地点&&!item)free.push('特征说明')
   }
  }else if(kind==='窗口预约'){
   const win=options.windows.find(w=>q.toUpperCase().includes(w.split(' ')[0])||q.includes(w.slice(4)))

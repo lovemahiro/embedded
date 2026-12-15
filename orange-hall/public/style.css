@@ -106,11 +106,11 @@ form button svg{width:1.37rem;height:1.37rem}
 
 .related{margin-top:1em;gap:8px;flex-wrap:wrap;padding-bottom:8px}
 .related button:hover{background:#ffe0ca}
-/* Local model answer: a waiting note that disappears on failure, and the
-   attribution line under a generated reply. */
-.thinking{color:var(--muted);font-size:.95em;margin:.7em 0 0}
-.llmsrc{color:var(--muted);font-size:.86em;margin:.75em 0 0}
-.llmsrc b{color:var(--deep);margin-right:.5em}
+
+.qwen-tools{display:flex;align-items:center;flex-wrap:wrap;gap:.4rem .8rem;margin:.75rem 0 .15rem;font-size:.86rem;color:var(--muted)}
+#brief{min-height:44px;padding:.45em .9em;border:1px solid #b4d8cf;border-radius:11px;color:#146456;font-weight:600}
+#brief:enabled:hover{background:#e4f5ef}
+#brief:disabled{color:#637180;border-color:var(--edge)}
 dialog{border:0;color:inherit;border-radius:20px;padding:32px}
 dialog::backdrop{background:#14223570}
 dialog p{margin:20px 0}

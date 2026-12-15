@@ -312,6 +312,8 @@ def catalog():
                     "title": fields.get("title") or str(faq.get("title") or ""),
                     "answer": fields.get("answer") or str(faq.get("answer") or ""),
                     "needs": fields.get("needs") or str(faq.get("needs") or "")}
+            if faq.get("verbatim"):
+                item["verbatim"] = True
             aliases = list(fields.get("aliases") or [])
             if aliases:
                 item["aliases"] = aliases

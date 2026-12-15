@@ -118,7 +118,7 @@ export function attachDialogue({root,kind,options,field,values,slots,notice}){
    for(const k of asks){
     if(extra[k]&&!field(k).value)proposed[k]=extra[k]
    }
-   if(Object.keys(proposed).length)source=' · 模型提取'
+   if(Object.keys(proposed).length)source=' · 千问提取了'+Object.keys(proposed).join('、')+'，请核对'
    // Retain a direct answer to an explicit free-text question when offline.
    if(!Object.keys(proposed).length&&!Object.keys(fields).length&&asks.includes(focus)&&
       ['故障描述','特征说明','办理事项','物品','地点'].includes(focus)&&!/[?？]|不知|不记得|不确定/.test(text)){

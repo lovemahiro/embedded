@@ -156,6 +156,7 @@ function handleText(text,voice=false){
  else ask(text)
 }
 function nav(t){
+ document.dispatchEvent(new Event('hall:leave'))
  content.querySelector('.case')?.stopTurn?.()
  document.body.classList.toggle('doing',t==='service')
  if(placeholder)input.placeholder=t==='service'?'说出办理信息，或在这里输入后发送':placeholder
@@ -269,8 +270,8 @@ async function ask(raw,result){
  // Structured navigation, follow-ups and explicit refusals stay local.
  const local=!!(result||found.route||found.followup||found.blocked||found.hello||
                 found.help||found.entry||found.outside||found.options)
- if(local)lookup(q,true)
- else{
+ const originalOnly=local||found.f?.verbatim||/材料|带什么|带啥|带哪些|哪些证件|需要什么/.test(q)
+ if(!local&&!found.f?.verbatim){
    const results=await lookup(q,false)
    if(mine!==askId)return
    if(results)found=merge(results,found)
@@ -280,7 +281,8 @@ async function ask(raw,result){
  if(history.length>10)history.shift()
  if(input.value.trim()===q)input.value=''
  render()
- if(!local){
+ if(originalOnly||!$('#brief'))lookup(q,true)
+ if(!originalOnly&&$('#brief')){
    const button=$('#read')
    if(button)button.disabled=true
    const detail={q,expected:found.f?'Q'+String(data.faq.indexOf(found.f)+1).padStart(2,'0'):null}
@@ -306,13 +308,20 @@ function render(){
  const links=serviceLinks(f?.answer||'')+place+(ticket?`<button class="dest" data-service="${ticket}">${ticket}登记</button>`:'')
  const related=r.options?r.options.map(id=>`<button data-id="${id}">${esc(get(id).name)}</button>`).join(''):p?data.faq.map((a,i)=>a.place===p.id&&a!==f?`<button data-f="${i}">${esc(a.title)}</button>`:'').join(''):'<button data-id="C07">学生事务大厅</button><button data-tab="book">查看服务目录</button>'
  const index=data.faq.indexOf(f)
+ const summary=index>=0&&!f.verbatim&&!/材料|带什么|带啥|带哪些|哪些证件|需要什么/.test(f.title)
  content.innerHTML=`<div class="answerTop"><button data-action="home">${icon('back')}常见问题</button>${from!=='home'?'<button data-action="return-list">返回列表</button>':history.length>1?'<button data-action="prev">上一问</button>':''}</div>
  <div class="question">${esc(q)}</div>
  <div class="who"><img src="orange.svg" alt="">小橙${index>=0?`<button id="read" data-index="${index}">${icon('sound')}<span>朗读</span></button>`:''}</div>
  <div class="reply">${details}</div>
+ ${summary?'<div class="qwen-tools"><button id="brief">千问提炼要点</button><span role="status"></span></div>':''}
  ${links?`<div class="service-links">${links}</div>`:''}
  <div class="related">${related}</div>`
  if($('#read'))$('#read').onclick=read
+ if($('#brief'))$('#brief').onclick=()=>{
+   stopSpeech()
+   const detail={q:f.title,expected:'Q'+String(index+1).padStart(2,'0'),manual:true}
+   document.dispatchEvent(new CustomEvent('hall:answered',{detail}))
+ }
  if(building)showPoint(building.key)
  else switchArea(area)
  if(map.classList.contains('big'))openMap(false)

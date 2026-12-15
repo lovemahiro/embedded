@@ -215,7 +215,7 @@ except ValueError:
     LLM_TIMEOUT = 60.0      # read timeout once the model is generating
 LLM_PROBE_TIMEOUT = 2.0     # /health must stay fast, so the probe is short
 LLM_PROBE_TTL = 5.0 if LOCAL_CPP else 30.0
-LLM_LOCK_WAIT = 70.0        # a second question may queue behind one generation
+LLM_LOCK_WAIT = 0.4         # keep interactive requests behind at most a short wait
 LLM_MAX_TOKENS = 140        # about 60 Chinese characters, measured on device
 LLM_ANSWER_LIMIT = 160      # hard stop: a runaway reply cannot fill the desk
 # Grounded, spoken, undecorated: the reply is shown in the chat bubble and can
@@ -283,7 +283,7 @@ def llm_chat(messages, num_predict=LLM_MAX_TOKENS, *, structured=False):
     try:
         connection.connect()
         if connection.sock is not None:
-            connection.sock.settimeout(min(LLM_TIMEOUT, 16) if structured else LLM_TIMEOUT)
+            connection.sock.settimeout(min(LLM_TIMEOUT, 14 if structured else 25))
         connection.request("POST", path, body=body,
                            headers={"Content-Type": "application/json"})
         response = connection.getresponse()
@@ -303,6 +303,8 @@ def llm_chat(messages, num_predict=LLM_MAX_TOKENS, *, structured=False):
         if choice.get("finish_reason") == "length" and num_predict != 1:
             raise LlmEmpty("incomplete reply")
         return {"message": choice["message"]}
+    if value.get("done_reason") == "length" and num_predict != 1:
+        raise LlmEmpty("incomplete reply")
     return value
 
 
@@ -323,21 +325,26 @@ def interpret_turn(prompt):
 
 def llm_answer(question, results):
     """One grounded answer for the question. Raises on every failure."""
+    prompt = llm_prompt(question, results)
     if LOCAL_CPP:
-        fields = next((e["fields"] for e in kb.items() if e["id"] == results[0]["id"]), {})
-        if not fields.get("answer"):
-            raise LlmEmpty("no grounded answer")
-        prompt = "仅据资料用一句中文回答，保留关键步骤，勿编造。资料：" + fields["answer"]
-        reply = llm_chat([{"role": "user", "content": prompt + " 问题：" + question}])
+        # Keep the board prompt compact while retaining the service and its location.
+        prompt = "仅据以下办事指南简述，60字以内，不添加猜测。"+prompt
+        reply = llm_chat([{"role": "user", "content": prompt}])
     else:
         reply = llm_chat([{"role": "system", "content": LLM_SYSTEM},
-                          {"role": "user", "content": llm_prompt(question, results)}])
+                          {"role": "user", "content": prompt}])
     message = reply.get("message")
     text = " ".join(str(message.get("content") or "").split()) if isinstance(message, dict) else ""
     if not text:
         raise LlmEmpty("model reply has no content")
-    if len(text) > LLM_ANSWER_LIMIT:
-        text = text[:LLM_ANSWER_LIMIT].rstrip("，,。.、；; ") + "…"
+    if len(text) > LLM_ANSWER_LIMIT or "<think" in text.lower() or "</think>" in text.lower():
+        raise LlmEmpty("invalid summary")
+    # Numeric details and web addresses must be traceable to the guide, not the question.
+    source = next(e["fields"] for e in kb.items() if e["id"] == results[0]["id"])
+    guide = " ".join(str(source.get(k, "")) for k in ("title", "answer", "needs"))
+    for token in re.findall(r"[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+|\d+(?:[-:]\d+)*", text):
+        if token not in guide:
+            raise LlmEmpty("unverified detail")
     return text
 
 
@@ -483,7 +490,12 @@ class Handler(BaseHTTPRequestHandler):
         text = " ".join(str(query or "").split())[:200]
         if not text:
             return self.send_json({"answer":None, "sources":[], "mode":"empty"})
-        results = kb.search(text, 3)
+        # A clicked guide already identifies the exact article, even when its
+        # title is a location question that would boost an unrelated place.
+        match = next((e for e in kb.items() if e["type"] == "faq"
+                      and e["fields"]["title"] == text), None)
+        results = ([{"id":match["id"], "type":"faq", "title":text,
+                     "place":match["fields"]["place"]}] if match else kb.search(text, 3))
         top = results[0] if results else {}
         sources = [{"id":r["id"], "type":r["type"], "title":r["title"]} for r in results]
         if not results:

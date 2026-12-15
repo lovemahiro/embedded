@@ -100,11 +100,12 @@ curl -fsS http://127.0.0.1:8088/health
 - 接口：`POST /ask`，请求体 `{"q":"校园卡丢了怎么办","source":"web"}`；`GET /ask?q=...` 用于手工自测，不写统计。返回 `answer`、`sources`、`mode`；成功时另有 `model` 与 `ms`。
 - 检索最多取三个候选。地点查询返回 `route`，前端按服务关联校内地标。材料问题及标有 `verbatim` 的事项返回 `catalog`，保留原文中的限制条件和证件清单。其余业务只将最相关的一条同窗口事项交给模型。没有命中时不调用模型。
 - 模式：`llm` 表示模型回答成功；`fallback` 表示模型不可用（隧道断、超时、返回空、状态码异常），此时 `answer` 为 `null`、`sources` 照旧返回、HTTP 仍是 **200**，前台继续用检索与本地规则回答；`no-match` 表示检索无命中；`busy` 表示上一条还在生成；`empty` 表示问题为空。
-- 并发：模型并发推理会互相拖慢，因此用一把锁串行化，等 70 秒仍拿不到锁就返回 `busy`，不排队堆积。超时是连接 3 秒、读取 60 秒——`urlopen` 只能给一个限制，所以这里用 `http.client` 手动 `connect()` 后调 `sock.settimeout()`。
+- 并发：模型并发推理会互相拖慢，因此用一把锁串行化，等 0.4 秒仍拿不到锁就返回 `busy`，不排队堆积。超时是连接 3 秒、问答读取上限 25 秒、表单提取读取上限 14 秒——`urlopen` 只能给一个限制，所以这里用 `http.client` 手动 `connect()` 后调 `sock.settimeout()`。
 - 笔记本模式的配置（写进 `systemctl --user edit orange-hall.service` 生成的 drop-in，不进 unit 模板）：`ORANGE_HALL_LLM`（默认 `http://127.0.0.1:11434`）、`ORANGE_HALL_LLM_MODEL`（默认 `qwen3:8b`）、`ORANGE_HALL_LLM_TIMEOUT`（默认 60 秒）。`/health` 只增不改，追加 `llm` 字段：2 秒超时探测一次 `GET /api/tags`，结果缓存 30 秒，避免看板轮询把 Ollama 打满。
 - 笔记本模式的启动预热：服务启动 3 秒后发一次 `num_predict:1` 的极短请求，把模型载入显存，第一位访客不必等实测 12.28 秒的冷加载（第二次起约 1.04 秒）。隧道没通时这一步静默失败。
 - 笔记本模式的 `think` 必须为 false：qwen3 打开思考通道时 120 个 token 全进 `message.thinking`，`message.content` 为空，前台就没话可说。生成速度实测约 20 tok/s。
 - 前台对输入的业务问题先用 `/search` 的 preview 模式预览，不计入统计，再通过 `/ask` 记一次。只有模型来源与页面事项一致才更新正文。地图、追问、按钮和不支持的问题保留本地结果。页面等待上限为 30 秒。
+- 点击服务目录中的事项，默认显示指南原文。允许精简的条目提供「千问提炼要点」，通过只读 GET /ask 根据原题提炼，切换摘要和原文时同步切换朗读内容。指定保留原文的条目和材料清单不改写。模型超时、忙碌或来源不符时保留原文。
 - 自动朗读会等回答就绪。模型回答使用服务端返回的临时 `voice` 键请求 `/voice/<key>`，服务端仅在内存中缓存最多 64 条回答，键在 5 分钟后失效。普通事项使用预设语音。
 - 笔记本模式的隧道在 Windows 侧维护，不在板子上：`C:\Users\77506\orangepi-llm\tunnel.cmd` 由计划任务 `OrangePi-LLM-Tunnel` 启动，维持 `-R 11434:127.0.0.1:11434`。笔记本休眠或 SSH 掉线后隧道会断，此时 `/health` 的 `llm` 变为 false、`/ask` 返回 `fallback`，前台照常可用；隧道恢复后无需重启服务。
 - 自测：`curl -s -X POST 127.0.0.1:8088/ask -d '{"q":"校园卡丢了怎么办"}' -H 'Content-Type: application/json'` 应得到 `mode:"llm"`；把 `ORANGE_HALL_LLM` 指到 `http://127.0.0.1:9` 重启后应得到 `mode:"fallback"` 且 HTTP 200。
