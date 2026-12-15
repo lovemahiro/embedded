@@ -104,6 +104,18 @@ systemctl --user restart orange-hall.service
 **仓库与 unit 内均不含口令，`git log` 里也不应出现**；口令只存在于上面那个 600 的 env 文件里。服务不得暴露到公网。
 
 
+## 补办校园卡流程
+
+前台首页「常见问题」上方多了一个橘色入口「补办校园卡」，点进去是六步引导。入口只在拿到流程数据时才出现：`/flow` 与 `flows.json` 都取不到就完全不显示，前台与原来一模一样。
+
+- 六步：先挂失、暂停消费（线上完成，不用到厅）→ 备齐身份证或学生证 → 到 B01 校园卡窗口核验身份、申请补卡 → 缴纳工本费 → 领取新卡 → 领卡后激活并充值。内容由 `hall.json` 的 Q07 与 Q21 展开，**没有编造营业时间、工本费金额和制卡时长**：涉及金额和时长的地方一律写「以窗口现场公示／告知为准」。
+- 进度只存步号：`localStorage` 的 `hall-flow-card-replace` 里只有一个数字，重新进入会回到上次那一步并给出「从头开始」；**不存任何个人信息**。退出或点「完成」时删除该键。
+- 第 3 步有「在地图上查看路线」。它调用 `app.js` 末尾暴露的 `window.hallMap.setRoute('B01')` 画路线，窄屏再 `openMap(true)` 放大；不走点窗口那条路，因此不会改变对话状态。脚本顺序异常导致 `window.hallMap` 不存在时，按钮静默降级，不抛异常。
+- 接口：`GET /flow` 返回 `{flows:[{id,title,summary,step_count}]}`；`GET /flow/<id>` 返回完整流程（含 `steps`，不存在则 404）；`POST /flow/<id>/event` 请求体 `{"step":3,"action":"enter|advance|back|finish|exit"}`，合法返回 `{"ok":true}`，步号或动作非法返回 400。服务启动时校验 `public/flows.json`：缺 `flows`、`id` 重复、`steps` 为空都视为「无流程」，只打印一行诊断，其余功能照常。`/health` 追加 `flows` 字段。
+- 看板：「统计图表」之下新增「办事流程」区块，显示每个流程的进入、完成、完成率与逐步骤到达条形图（canvas 手绘，无外部依赖、无内联脚本）。新表 `flow_events` 只存 `flow_id`、`step`、`action` 与时间戳，不含 IP、UA 或设备标识。逐步骤到达数为到达第 n 步的次数：`enter@n + advance@n + back@n`（`advance`/`back` 都是移动后上报，所以事件步号就是到达的步号）；`exit`/`finish` 是离开该步，不计入。没有会话 ID，同一个人走两遍、或来回翻步都会重复计数，仍是近似口径。
+- 数据仍是课程示例：步骤、点位和材料都按 `hall.json` 展开，上线前需要按真实场地核对。
+
+
 ## 运行及维护
 
 项目位于 `~/orange-hall`，当前语音资源位于 `~/.local/share/orange-speech`，两者独立。以下命令以桌面用户执行。
@@ -138,6 +150,8 @@ systemctl --user enable --now orange-hall.service
 - public/admin.html、admin.css、admin.js 是运营看板，复用 public/style.css 的配色变量。后台不做用户体系，口令只在设置了 ADMIN_TOKEN 时校验。
 - public/voice.js 负责按需录音、转换采样率及回放。server.py 提供静态文件与限定范围的语音接口，speech.py 管理推理。无匹配时引导人工咨询。可识别部分追问，无法自由回答任意问题。
 - 实测覆盖五种浏览器尺寸、全部窗口点选、检索、追问、未知问题、模拟录音及朗读请求。真人普通话准确率、现场播放品质、性能指标和长时间稳定性仍需单独验收。
+
+- public/flows.json 是「补办校园卡」的流程定义（纯数据，六步，字段见上文小节）。server.py 启动时校验它并据此提供 `/flow` 接口；public/flow.js 是引导视图，只依赖标准 Fetch 与 localStorage，取不到数据就不显示入口。
 
 ## 平板触控与语音
 

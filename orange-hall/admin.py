@@ -32,6 +32,19 @@ CREATE TABLE IF NOT EXISTS kb_overrides (
 );
 """
 
+# Guided flow events. Kept apart from interactions so question statistics keep
+# their shape: one row per step action, and nothing that identifies a client.
+FLOW_SCHEMA = """
+CREATE TABLE IF NOT EXISTS flow_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    flow_id TEXT NOT NULL,
+    step INTEGER NOT NULL,
+    action TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS flow_events_flow ON flow_events(flow_id, action);
+"""
+
 _LOCK = threading.Lock()
 _PATH = None
 
@@ -61,6 +74,7 @@ def init():
         connection = sqlite3.connect(str(path), timeout=5.0)
         try:
             connection.executescript(SCHEMA)
+            connection.executescript(FLOW_SCHEMA)
             connection.commit()
         finally:
             connection.close()
@@ -187,3 +201,79 @@ def kb_delete(item_id):
 def kb_list():
     """Merged catalog and overrides, as shown in the admin table."""
     return kb.items()
+
+
+def log_flow(flow_id, step, action):
+    """Record one guided flow event.
+
+    Privacy: only the flow id, the step number and the action are stored. No
+    address, user agent, session id or device identifier is written, so two
+    visits by the same person cannot be linked.
+    """
+    name = str(flow_id or "").strip()[:48]
+    label = str(action or "").strip()[:16]
+    if not name or not label:
+        return
+    try:
+        position = int(step)
+    except (TypeError, ValueError):
+        return
+    if position < 1:
+        return
+    _write("INSERT INTO flow_events(ts, flow_id, step, action) VALUES(?, ?, ?, ?)",
+           (datetime.now().isoformat(timespec="seconds"), name, position, label))
+
+
+def flow_stats(step_counts=None):
+    """Per flow entries, finishes and per step arrivals.
+
+    ``reached`` is how often a step was arrived at: the ``enter``, ``advance``
+    and ``back`` events whose step is that step. Those three actions are
+    reported after the step number moves, so event step n means "arrived at
+    step n" - summing every event at or after n would flatten the funnel and
+    could show more arrivals than entries. ``exit`` and ``finish`` are left out
+    on purpose: they report leaving a step, and counting them would tally the
+    same stay twice.
+
+    Rows carry no session id, so this is still an approximation: a visitor who
+    walks the flow twice is counted twice, and stepping back and forward again
+    counts the step again. ``step_counts`` maps a flow id to its number of
+    steps, so a flow with no events still reports its rungs.
+    """
+    total_steps = {}
+    if isinstance(step_counts, dict):
+        for key, value in step_counts.items():
+            try:
+                total_steps[str(key)] = max(0, int(value))
+            except (TypeError, ValueError):
+                continue
+    enters, finishes, arrivals = {}, {}, {}
+    for row in _rows("SELECT flow_id, action, step, COUNT(*) AS count FROM flow_events"
+                     " GROUP BY flow_id, action, step"):
+        flow_id = str(row["flow_id"] or "")
+        action = str(row["action"] or "")
+        try:
+            position = int(row["step"] or 0)
+        except (TypeError, ValueError):
+            continue
+        count = int(row["count"] or 0)
+        total_steps[flow_id] = max(total_steps.get(flow_id, 0), position)
+        if action == "enter":
+            enters[flow_id] = enters.get(flow_id, 0) + count
+        elif action == "finish":
+            finishes[flow_id] = finishes.get(flow_id, 0) + count
+        if action in ("enter", "advance", "back"):
+            bucket = arrivals.setdefault(flow_id, {})
+            bucket[position] = bucket.get(position, 0) + count
+    flows = []
+    for flow_id in sorted(total_steps):
+        bucket = arrivals.get(flow_id, {})
+        steps = [{"n": position, "reached": int(bucket.get(position, 0))}
+                 for position in range(1, total_steps[flow_id] + 1)]
+        entered = int(enters.get(flow_id, 0))
+        finished = int(finishes.get(flow_id, 0))
+        flows.append({"flow_id": flow_id, "enters": entered, "finishes": finished,
+                      "finish_rate": round(finished / entered, 4) if entered else 0.0,
+                      "steps": steps})
+    return {"flows": flows}
+

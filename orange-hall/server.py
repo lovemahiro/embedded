@@ -51,6 +51,101 @@ except Exception as ex:
     print("overrides", type(ex).__name__, "unavailable", flush=True)
 
 
+# --- Guided flows (public/flows.json) ---------------------------------------
+# A guided flow is an optional layer on top of the catalog. An unusable file
+# costs only the guided walk: the desk answers, draws its map and logs exactly
+# as it does without one, so nothing here may raise.
+FLOW_ACTIONS = ("enter", "advance", "back", "finish", "exit")
+
+
+def field(value, limit):
+    """One single-line, trimmed, bounded string field."""
+    return " ".join(str(value or "").split())[:limit]
+
+
+def clean_step(step, position):
+    """One validated step, or None when the entry is unusable."""
+    if not isinstance(step, dict):
+        return None
+    materials = step.get("materials")
+    if not isinstance(materials, list):
+        materials = []
+    cleaned = [field(item, 60) for item in materials]
+    return {"n": position,
+            "title": field(step.get("title"), 60),
+            "detail": field(step.get("detail"), 400),
+            "materials": [item for item in cleaned if item],
+            "place": field(step.get("place"), 12) or None,
+            "tip": field(step.get("tip"), 200)}
+
+
+def clean_flow(item):
+    """One validated flow, or None when a required field is unusable."""
+    if not isinstance(item, dict):
+        return None
+    flow_id = field(item.get("id"), 48)
+    if not flow_id or "/" in flow_id:
+        return None
+    raw = item.get("steps")
+    if not isinstance(raw, list) or not raw:
+        return None
+    steps = []
+    for position, step in enumerate(raw, 1):
+        cleaned = clean_step(step, position)
+        if cleaned is None or not cleaned["title"]:
+            return None
+        steps.append(cleaned)
+    words = item.get("keywords")
+    if not isinstance(words, list):
+        words = []
+    return {"id": flow_id,
+            "title": field(item.get("title"), 60),
+            "summary": field(item.get("summary"), 200),
+            "place": field(item.get("place"), 12) or None,
+            "keywords": [word for word in (field(w, 32) for w in words) if word],
+            "notice": field(item.get("notice"), 240),
+            "steps": steps}
+
+
+def load_flows():
+    """Read and validate public/flows.json into (ordered list, id index).
+
+    A document that is missing, unreadable, not a list of steps, or carries a
+    duplicate id yields no flows at all: half a guided walk would be worse than
+    none, and one diagnostic line says why.
+    """
+    try:
+        document = json.loads(FILES["/flows.json"][1].decode("utf-8"))
+    except KeyError:
+        print("flows unavailable: public/flows.json missing", flush=True)
+        return [], {}
+    except (UnicodeDecodeError, ValueError) as ex:
+        print("flows", type(ex).__name__, "unavailable", flush=True)
+        return [], {}
+    items = document.get("flows") if isinstance(document, dict) else None
+    if not isinstance(items, list) or not items:
+        print("flows malformed: \"flows\" list missing", flush=True)
+        return [], {}
+    flows, index = [], {}
+    for item in items:
+        flow = clean_flow(item)
+        if flow is None:
+            print("flows malformed: unusable flow entry", flush=True)
+            return [], {}
+        if flow["id"] in index:
+            print("flows malformed: duplicate id", flow["id"], flush=True)
+            return [], {}
+        index[flow["id"]] = flow
+        flows.append(flow)
+    return flows, index
+
+
+FLOWS, FLOW_INDEX = load_flows()
+FLOW_LIST = [{"id": flow["id"], "title": flow["title"], "summary": flow["summary"],
+              "step_count": len(flow["steps"])} for flow in FLOWS]
+FLOW_STEPS = {flow["id"]: len(flow["steps"]) for flow in FLOWS}
+
+
 def setup():
     for name, factory in [("asr", speech.Recognizer), ("tts", speech.Voice),
                           ("captions", asr_plus.Captions),
@@ -405,6 +500,32 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json({"answer":answer, "sources":sources, "mode":"llm",
                                "model":LLM_MODEL, "voice":answer_voice(answer), "ms":elapsed_ms(started)})
 
+    def flow_event(self, flow_id):
+        """Record one guided flow step for the dashboard.
+
+        Only ``flow_id``, ``step`` and ``action`` are stored: the body carries
+        nothing else and nothing else is read. A malformed request is a 400 so
+        the front end can tell a real failure from a statistics hiccup, but a
+        failed write still answers ``ok``: statistics never block a visitor.
+        """
+        flow = FLOW_INDEX.get(flow_id)
+        payload = self.read_json(1024)
+        if payload is None or flow is None:
+            return self.reply(400)
+        step = payload.get("step")
+        action = payload.get("action")
+        count = len(flow["steps"])
+        if not isinstance(step, int) or isinstance(step, bool) or not 1 <= step <= count:
+            return self.reply(400)
+        if action not in FLOW_ACTIONS:
+            return self.reply(400)
+        try:
+            admin.log_flow(flow["id"], step, action)
+        except Exception:
+            pass    # Statistics never block the visitor.
+        return self.send_json({"ok":True})
+
+
     def do_HEAD(self):
         self.do_GET()
 
@@ -419,12 +540,20 @@ class Handler(BaseHTTPRequestHandler):
                                    "asr":"asr" in engines or "final" in engines,"tts":"tts" in engines,
                                    "kb":kb.count(),"db":admin.available(),
                                    "presence":presence_available(),
-                                   "llm":llm_ready()})
+                                   "llm":llm_ready(),"flows":len(FLOWS)})
         if path == "/presence":
             # Read-only passthrough: the sensor writes atomically, so no lock here.
             return self.send_json(presence_state())
         if path == "/catalog":
             return self.send_json(kb.catalog())
+        if path == "/flow":
+            # The list stays short: the front desk only needs a title to offer.
+            return self.send_json({"flows":FLOW_LIST})
+        if path.startswith("/flow/"):
+            flow = FLOW_INDEX.get(unquote(path[6:]))
+            if flow is None:
+                return self.reply(404)
+            return self.send_json(flow)
         if path == "/search":
             query = (parse_qs(urlsplit(self.path).query).get("q") or [""])[0]
             return self.search_query(query)
@@ -437,12 +566,18 @@ class Handler(BaseHTTPRequestHandler):
             if not self.authorized():
                 return self.reply(403)
             try:
-                return self.send_json({"overview":admin.stats_overview(),
-                                       "top":admin.stats_top_queries(10),
-                                       "hourly":admin.stats_hourly(),
-                                       "recent":admin.stats_recent(20)})
+                overview = admin.stats_overview()
+                top = admin.stats_top_queries(10)
+                hourly = admin.stats_hourly()
+                recent = admin.stats_recent(20)
             except Exception:
                 return self.reply(503)
+            try:
+                flows = admin.flow_stats(FLOW_STEPS)
+            except Exception:
+                flows = {"flows":[]}  # the flow panel degrades on its own
+            return self.send_json({"overview":overview, "top":top, "hourly":hourly,
+                                   "recent":recent, "flows":flows})
         if path == "/admin/api/kb":
             if not self.authorized():
                 return self.reply(403)
@@ -481,6 +616,8 @@ class Handler(BaseHTTPRequestHandler):
             if payload is None:
                 return self.reply(400)
             return self.ask(payload.get("q",""), True)
+        if path.startswith("/flow/") and path.endswith("/event"):
+            return self.flow_event(unquote(path[6:-6]))
         if path == "/admin/api/kb":
             if not self.authorized():
                 return self.reply(403)

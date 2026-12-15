@@ -270,3 +270,53 @@ body.greet-wait header,body.greet-wait main,body.greet-wait footer{opacity:.16;f
 #mic.live:before{content:"";width:16px;height:16px;background:white;border-radius:4px}
 #composer:has(#listening:not([hidden])) #notice{display:none}
 #caption{font-size:1.12rem;font-weight:550;line-height:1.55;max-height:3.1em;overflow:auto;margin-top:10px;color:#fff;overflow-wrap:anywhere}
+/* Guided flow view (public/flow.js). Same palette and radii as above; the entry
+   sits between the welcome banner and 常见问题 so the layout is unchanged. */
+.flowentry{width:100%;display:flex;align-items:center;gap:.8em;text-align:left;font-weight:600;background:linear-gradient(100deg,#fff1e0,#fff7ee);border:1px solid #ffd9bd;border-radius:14px;min-height:clamp(50px,7.6vh,68px);margin:0 0 clamp(8px,1.4vh,16px);padding:.5em 1em}
+.flowentry:hover{background:#ffe9d5;color:var(--deep)}
+.flowentry .flowtext{display:flex;flex-direction:column;gap:2px;min-width:0}
+.flowentry .flowtext b{font-size:1rem;font-weight:700}
+.flowentry .flowtext em{font-style:normal;font-weight:500;font-size:.85rem;color:#7a6552;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.flowentry .flowtag{margin-left:auto;flex-shrink:0;background:#fff;color:var(--deep);font-size:.78rem;font-weight:700;padding:.28em .6em;border-radius:8px}
+.flowentry>svg{width:1.1rem;height:1.1rem;color:#8190a6;flex-shrink:0}
+.flow{display:flex;flex-direction:column;gap:clamp(10px,1.6vh,18px);padding:clamp(10px,2vh,20px) 0 8px}
+.flowhead{display:flex;align-items:flex-start;justify-content:space-between;gap:.8em}
+.flowhead h2{font-size:clamp(1.24rem,1.5vw,1.6rem);font-weight:800;letter-spacing:-.02em}
+.flowsub{color:var(--muted);font-size:.88rem;margin-top:.3em;font-variant-numeric:tabular-nums}
+.flowquit{flex-shrink:0;font-size:.86rem;color:var(--muted);min-height:40px}
+.flowquit:hover{color:var(--deep)}
+.flowquit svg{width:1rem;height:1rem}
+.flowbar{display:flex;gap:6px}
+.flowbar span{flex:1;height:7px;border-radius:6px;background:#e6ecf4}
+.flowbar span.on{background:linear-gradient(90deg,#ffb37a,var(--orange))}
+.flowresume{display:flex;align-items:center;gap:.6em;background:#eef4ff;color:#2f5f9e;border-radius:12px;padding:.55em .85em;font-size:.86rem;line-height:1.5}
+.flowresume button{flex-shrink:0;margin-left:auto;background:#fff;color:#225b95;font-size:.82rem;font-weight:700;border-radius:8px;padding:.35em .7em;min-height:34px}
+.flowcard{background:#fbfdff;border:1px solid var(--edge);border-radius:16px;padding:clamp(14px,2vh,22px)}
+.flowcard h3{display:flex;align-items:center;gap:.6em;font-size:1.1rem;font-weight:800;line-height:1.45;margin:0 0 .6em}
+.flown{flex-shrink:0;display:inline-grid;place-items:center;width:1.8em;height:1.8em;border-radius:50%;background:#ffe8d9;color:var(--deep);font-size:.95rem;font-weight:800;font-variant-numeric:tabular-nums}
+.flowdetail{line-height:1.8;font-size:1rem;color:#2b3a4f}
+.flowmats{margin-top:.9em;background:#f4f7fb;border-radius:12px;padding:.7em .95em}
+.flowmats b{display:block;font-size:.86rem;color:#455a73}
+.flowmat{display:flex;align-items:center;gap:.6em;margin-top:.5em;font-size:.95rem;line-height:1.5;cursor:pointer}
+.flowmat input{flex-shrink:0;width:1.15rem;height:1.15rem;accent-color:var(--orange);cursor:pointer}
+.flowmat input:checked+span{color:var(--muted);text-decoration:line-through}
+.flowplace{display:flex;align-items:center;gap:.6em;flex-wrap:wrap;margin-top:.9em}
+.flowgoto{background:#fff0e6;color:var(--deep);font-size:.88rem;font-weight:600;border-radius:11px;padding:0 .85em;min-height:42px}
+.flowgoto:hover{background:#ffe0ca}
+.flowgoto svg{width:1.05rem;height:1.05rem}
+.flowtip{display:flex;gap:.5em;margin-top:.9em;background:#fff7ee;color:#7a6552;border-radius:10px;padding:.6em .8em;font-size:.88rem;line-height:1.7}
+.flowtip svg{flex-shrink:0;width:1rem;height:1rem;margin-top:.2em;color:#d0773f}
+.flownav{display:flex;gap:.6em}
+.flownav button{flex:1;min-height:clamp(44px,6vh,56px);border-radius:13px;font-weight:700;font-size:.98rem}
+.flowback{background:#eef3f9;color:#41566e}
+.flowback:enabled:hover{background:#e3ebf5}
+.flownext{background:var(--orange);color:#fff}
+.flownext:hover{background:#dc521b;color:#fff}
+.flownote{display:flex;gap:.45em;color:var(--muted);font-size:.78rem;line-height:1.65;padding-bottom:6px}
+.flownote svg{flex-shrink:0;width:.95rem;height:.95rem;margin-top:.15em}
+@media(max-width:800px){
+ .flowentry .flowtext em{font-size:.8rem}
+ .flowcard h3{font-size:1.02rem}
+ .flowdetail{font-size:.95rem}
+}
+

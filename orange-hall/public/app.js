@@ -298,3 +298,5 @@ async function init(){
  })
 }
 init().catch(err=>{console.error(err);content.innerHTML='<p>无法加载服务资料，请检查连接后刷新。</p><button id="retry">重新加载</button>';$('#retry').onclick=()=>location.reload()})
+// public/flow.js drives the guided flow and needs the map without a chat turn
+window.hallMap={setRoute,openMap}

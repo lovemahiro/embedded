@@ -38,6 +38,11 @@
       <div class="chartbox"><h3>24 小时提问时段</h3><canvas id="chart-hour" role="img" aria-label="24 小时提问柱状图"></canvas></div>
     </div>
   </section>
+  <section id="flows" class="panel" aria-label="办事流程">
+    <div class="panelhead"><h2>办事流程</h2><span class="stamp">按引导页上报的事件统计，为近似口径</span></div>
+    <div id="flow-charts"></div>
+    <p class="hint">只记录流程编号、步号与动作，不含身份、地址或设备信息。逐步骤到达数为到达该步的次数（进入、下一步、上一步；不含退出与完成），没有会话 ID，同一个人重走会重复计数。</p>
+  </section>
   <section id="kb" class="panel" aria-label="知识库管理">
     <div class="panelhead"><h2>知识库</h2><span id="kb-count" class="stamp"></span>
       <label class="kbsearch"><i data-icon="search"></i><input id="kb-filter" autocomplete="off" aria-label="筛选知识库" placeholder="按编号、名称或内容筛选" maxlength="40"></label>

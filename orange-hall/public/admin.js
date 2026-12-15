@@ -8,7 +8,7 @@ const INK='#202e45',MUTED='#607087',EDGE='#e4eaf1',ACCENT='#f96721',SOFT='#ffe8d
 const FONT='12px "Microsoft YaHei","PingFang SC","WenQuanYi Zen Hei",sans-serif'
 
 let entries=[]
-let snapshot={overview:{},top:[],hourly:[],recent:[]}
+let snapshot={overview:{},top:[],hourly:[],recent:[],flows:{flows:[]}}
 let resizeTimer=0
 
 const token=()=>sessionStorage.getItem(TOKEN_KEY)||''
@@ -137,6 +137,90 @@ function drawHour(hours){
 function drawCharts(){
  drawTop(snapshot.top||[])
  drawHour(snapshot.hourly||[])
+}
+
+/* ---------- guided flows ---------- */
+
+/** A count from the server, or 0. NaN must never reach the page. */
+function tally(value){
+ const number=Number(value)
+ return Number.isFinite(number)&&number>0?number:0
+}
+
+/** Completion share in whole percent, using the server's own ratio first. */
+function percent(flow){
+ const enters=tally(flow.enters)
+ if(!enters)return 0
+ const given=Number(flow.finish_rate)
+ if(Number.isFinite(given)&&given>=0)return Math.round(given*100)
+ return Math.round(tally(flow.finishes)/enters*100)
+}
+
+function flowRows(){
+ const rows=snapshot.flows?.flows
+ return Array.isArray(rows)?rows.filter(row=>row&&row.flow_id):[]
+}
+
+function renderFlows(){
+ const box=$('#flow-charts')
+ if(!box)return
+ const rows=flowRows()
+ if(!rows.length){
+  box.innerHTML='<p class="empty">暂无流程数据</p>'
+  return
+ }
+ box.innerHTML=rows.map((flow,index)=>{
+  const steps=Array.isArray(flow.steps)?flow.steps:[]
+  return `<div class="chartbox">
+   <h3>${esc(flow.flow_id)}</h3>
+   <div class="cards">
+    <div class="card" data-k="enter"><span>进入流程</span><b>${tally(flow.enters)}</b></div>
+    <div class="card" data-k="finish"><span>完成流程</span><b>${tally(flow.finishes)}</b></div>
+    <div class="card" data-k="rate"><span>完成率</span><b>${tally(flow.enters)?percent(flow)+'%':'—'}</b></div>
+    <div class="card" data-k="steps"><span>步骤数</span><b>${steps.length}</b></div>
+   </div>
+   <canvas id="chart-flow-${index}" role="img" aria-label="各步骤到达次数条形图"></canvas>
+  </div>`
+ }).join('')
+ drawFlows()
+}
+
+function drawFlows(){
+ flowRows().forEach((flow,index)=>drawFlow(document.getElementById('chart-flow-'+index),flow))
+}
+
+function drawFlow(canvas,flow){
+ if(!canvas)return
+ const {ctx,width,height}=canvasBox(canvas)
+ const steps=Array.isArray(flow.steps)?flow.steps:[]
+ if(!steps.length){
+  ctx.fillStyle=MUTED
+  ctx.textAlign='center'
+  ctx.fillText('暂无流程数据',width/2,height/2)
+  return
+ }
+ const labelWidth=Math.min(112,Math.max(58,width*0.18))
+ const valueWidth=34
+ const barArea=Math.max(20,width-labelWidth-valueWidth-8)
+ const slot=(height-14)/steps.length
+ const barHeight=Math.max(6,Math.min(18,slot-6))
+ const max=Math.max(...steps.map(row=>tally(row.reached)),1)
+ steps.forEach((row,index)=>{
+  const middle=7+slot*index+slot/2
+  const top=middle-barHeight/2
+  const value=tally(row.reached)
+  const reach=barArea*value/max
+  ctx.fillStyle=SOFT
+  ctx.fillRect(labelWidth,top,barArea,barHeight)
+  ctx.fillStyle=ACCENT
+  ctx.fillRect(labelWidth,top,Math.max(3,reach),barHeight)
+  ctx.fillStyle=INK
+  ctx.textAlign='right'
+  ctx.fillText('第'+(Number(row.n)||index+1)+'步',labelWidth-8,middle)
+  ctx.textAlign='left'
+  ctx.fillStyle=MUTED
+  ctx.fillText(String(value),labelWidth+Math.max(3,reach)+7,middle)
+ })
 }
 
 /* ---------- recent interactions ---------- */
@@ -285,6 +369,7 @@ async function load(){
   $('#auth').hidden=true
   overview()
   drawCharts()
+  renderFlows()
   renderRecent()
   renderKb()
   $('#updated').textContent='更新于 '+new Date().toLocaleTimeString('zh-CN',{hour12:false})
@@ -328,7 +413,7 @@ function init(){
  })
  window.addEventListener('resize',()=>{
   clearTimeout(resizeTimer)
-  resizeTimer=setTimeout(drawCharts,180)
+  resizeTimer=setTimeout(()=>{drawCharts();drawFlows()},180)
  })
  syncNewForm()
  load()
