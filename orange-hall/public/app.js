@@ -3,7 +3,7 @@ import {intent} from './fill.js'
 import {resolve,geometry} from './guide.js'
 import {draw,select} from './map.js'
 import {icon} from './icons.js'
-import {mic,cancelMic,speak,stopSpeech} from './voice.js'
+import {mic,cancelMic,speak,stopSpeech,continueVoice,finishVoice} from './voice.js'
 const $=q=>document.querySelector(q),all=q=>[...document.querySelectorAll(q)]
 const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
 const norm=s=>String(s||'').toLowerCase().replace(/[\s，。？！、,.!?“”]/g,'')
@@ -68,8 +68,8 @@ function setRoute(id){
  route.innerHTML=`<div class="pinbox">${icon('arrow')}</div><div><b>南入口 → ${id} ${p.name}</b><p>${geometry(id).instruction}</p></div><button data-action="clear" aria-label="清除路线" title="清除路线">${icon('close')}</button>`
 }
 let placeholder,audioChosen=false
-function service(kind,first=''){
- askId++;stopSpeech();cancelMic();notice()
+function service(kind,first='',voice=false){
+ askId++;stopSpeech();if(!voice)cancelMic();notice()
  active=null;history=[];input.value=''
  openMap(false);nav('service')
  const root=document.createElement('div')
@@ -85,18 +85,28 @@ function service(kind,first=''){
   error.textContent=message
  },hide)
 }
+function transcript(text){
+ idle=Date.now()
+ handleText(text,true)
+ return tab==='service'
+}
 function handleText(text,voice=false){
  if(voice&&!audioChosen&&(tab==='service'||intent(text))){
    auto=true;audioState()
  }
+ if(!voice)finishVoice()
  if(tab==='service'){
    const panel=content.querySelector('.case')
-   if(!panel?.fill){notice('请稍候，表单正在加载');return}
+   if(!panel?.fill){finishVoice();notice('请稍候，表单正在加载');return}
+   if(voice&&auto)continueVoice(notice,transcript)
    panel.fill(text);input.value='';notice()
    return
  }
  const kind=intent(text)
- if(kind)return service(kind,text)
+ if(kind){
+   if(voice&&auto&&kind!=='进度查询')continueVoice(notice,transcript)
+   return service(kind,text,voice)
+ }
  if(voice){input.value=text;input.scrollLeft=0}
  else ask(text)
 }
@@ -285,7 +295,7 @@ async function init(){
  home();setRoute();resetZoom()
  document.addEventListener('click',actions)
  $('#maptoggle').onclick=()=>openMap(!map.classList.contains('big'))
- $('#audio').onclick=()=>{audioChosen=true;auto=!auto;stopSpeech();audioState();notice(auto?'已开启自动朗读':'已关闭自动朗读');if(auto){if(tab==='service')content.querySelector('.case')?.readPrompt?.();else read()}}
+ $('#audio').onclick=()=>{audioChosen=true;auto=!auto;finishVoice();stopSpeech();audioState();notice(auto?'已开启自动朗读':'已关闭自动朗读');if(auto){if(tab==='service')content.querySelector('.case')?.readPrompt?.();else read()}}
  $('#full').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen()}catch{notice('当前浏览器不支持全屏显示。')}}
  document.onfullscreenchange=()=>{$('#full').title=document.fullscreenElement?'退出全屏':'全屏显示';$('#full').setAttribute('aria-label',$('#full').title)}
  if(window.visualViewport){
@@ -312,7 +322,16 @@ async function init(){
    $('#mic').setAttribute('aria-label',$('#mic').title)
  }
  placeholder=input.placeholder
- $('#mic').onclick=()=>mic(notice,s=>{handleText(s,true);return tab==='service'})
+ $('#mic').onclick=()=>mic(notice,transcript)
+ $('#endVoice').onclick=()=>{
+   stopSpeech();cancelMic()
+   notice('连续对话已结束，已保留表单。')
+ }
+ document.addEventListener('focusin',e=>{
+   if(!$('#handsFree').hidden&&e.target.matches('input,select,textarea')){
+     stopSpeech();finishVoice()
+   }
+ })
  document.addEventListener('keydown',e=>{
    if(e.key==='Escape')openMap(false)
    if(e.target.matches('.counter')&&['Enter',' '].includes(e.key)){e.preventDefault();actions(e)}
@@ -330,7 +349,7 @@ async function init(){
  document.addEventListener('visibilitychange',()=>{
    if(document.hidden){
      stopSpeech()
-     const wasListening=!$('#listening').hidden
+     const wasListening=!$('#listening').hidden||!$('#handsFree').hidden
      if(cancelMic('hidden')===false)return
      interrupted=wasListening
      notice()

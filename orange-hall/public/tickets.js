@@ -1,4 +1,5 @@
 import {icon} from './icons.js'
+import {finishVoice} from './voice.js'
 import {attachDialogue} from './dialogue.js'
 
 const kinds=['宿舍报修','失物招领','窗口预约','进度查询']
@@ -54,7 +55,7 @@ export async function openTicket(root,kind,first,notice,hideComposer){
   return
  }
  let opts
- try{opts=await api('options')}catch(e){work.textContent=e.message+'，请返回首页重试';return}
+ try{opts=await api('options')}catch(e){if(root.isConnected)finishVoice();work.textContent=e.message+'，请返回首页重试';return}
  if(!root.isConnected)return
  const code=receipt()
  const keys=opts.fields[kind]

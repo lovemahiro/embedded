@@ -1,14 +1,34 @@
 let track,ctx,proc,src,timer,parts=[],recording=false,busy=false,play,speechToken=0,controller,playBtn
+// One live, user-granted stream for a single form. Detached and muted
+// between utterances. Automatic turns may never request permission.
+let conversation=null,followUp=null,rearm,playLimit
+const status=text=>{document.querySelector('#handsFree span').textContent=text}
+export function continueVoice(notice,done){
+ if(!track||document.hidden)return
+ conversation??={notice,done}
+ document.querySelector('#handsFree').hidden=false
+ status('连续对话 · 正在处理，收音暂停')
+}
+export function finishVoice(){
+ if(conversation)cancelMic()
+}
 export function stopSpeech(){
+ clearTimeout(playLimit)
+ clearTimeout(rearm)
+ if(followUp){followUp=null;finishVoice()}
  speechToken++
  controller?.abort()
  if(play){play.pause();URL.revokeObjectURL(play.src);play=null}
  if(playBtn){playBtn.textContent='朗读';playBtn=null}
 }
-export async function speak(index,btn,notice){
+export async function speak(index,btn,notice,follow=false){
  const cancel=playBtn===btn
  stopSpeech()
  if(cancel||recording)return
+ if(follow&&conversation){
+  followUp=conversation
+  status('连续对话 · 追问结束后自动收音')
+ }
  const token=speechToken
  playBtn=btn
  btn.textContent='停止'
@@ -20,7 +40,27 @@ export async function speak(index,btn,notice){
    const wav=await r.blob()
    if(token!==speechToken)return
    play=new Audio(URL.createObjectURL(wav))
-   play.onended=()=>{if(token===speechToken)stopSpeech()}
+   play.onended=()=>{
+     if(token!==speechToken)return
+     const next=followUp
+     followUp=null
+     stopSpeech()
+     if(!next||next!==conversation)return
+     // Let the loudspeaker tail decay before reconnecting the input.
+     followUp=next
+     rearm=setTimeout(()=>{
+       followUp=null
+       if(next!==conversation)return
+       if(document.hidden||!btn.isConnected||!document.querySelector('#create:disabled')){
+        finishVoice();return
+       }
+       mic(next.notice,next.done,true)
+     },320)
+   }
+   play.onerror=()=>{
+    if(token===speechToken){stopSpeech();notice('朗读中断，请点麦克风继续。')}
+   }
+   playLimit=setTimeout(()=>{if(token===speechToken)stopSpeech()},45000)
    await play.play()
  }catch(error){
    if(token===speechToken){stopSpeech();notice(error.name==='NotAllowedError'?'浏览器限制了播放，请点「朗读」重试。':'朗读暂不可用，请查看文字说明。')}
@@ -91,7 +131,15 @@ function panel(title='',hint='',live=false){
  button.disabled=!!title&&!live
  document.querySelector('#audio').disabled=!!title
 }
-function end(){
+function releaseInput(){
+ clearTimeout(rearm)
+ conversation=followUp=null
+ document.querySelector('#handsFree').hidden=true
+ track?.getTracks().forEach(t=>t.stop())
+ ctx?.close()
+ track=ctx=null
+}
+function end(keep=false){
  preview?.stop();preview=null
  clearInterval(clock)
  panel()
@@ -99,9 +147,9 @@ function end(){
  if(proc)proc.onaudioprocess=null
  proc?.disconnect()
  src?.disconnect()
- track?.getTracks().forEach(t=>t.stop())
- ctx?.close()
- proc=src=track=ctx=null
+ proc=src=null
+ if(keep)track?.getAudioTracks().forEach(t=>{t.enabled=false})
+ else releaseInput()
  recording=false
  document.querySelector('#mic').classList.remove('live')
 }
@@ -186,7 +234,7 @@ async function boardMic(notice,done){
    if(remote?.id===id){remote=null;end()}
  }
 }
-export async function mic(notice,done){
+export async function mic(notice,done,automatic=false){
  if(location.protocol!=='https:'&&!['127.0.0.1','localhost'].includes(location.hostname))return boardMic(notice,done)
  if(busy){
    // A second gesture may be required to resume audio, not to request a new stream.
@@ -198,6 +246,13 @@ export async function mic(notice,done){
  }
  const here=session
  if(!recording){
+   if(automatic&&(!conversation||!track||document.hidden||ctx?.state!=='running'||track.getAudioTracks()[0]?.readyState!=='live')){
+     finishVoice()
+     notice('连续对话已暂停，请点麦克风继续。')
+     return
+   }
+   // Tapping the microphone during a prompt intentionally skips its tail.
+   followUp=null
    stopSpeech()
    notice()
    panel('正在打开麦克风','首次使用请点「允许」，看到收音提示后再说话。')
@@ -205,7 +260,7 @@ export async function mic(notice,done){
    const pending=opening=new AbortController()
    try{
      // Start the audio context during the tap, before the permission prompt.
-     const audio=ctx=new AudioContext()
+     const audio=ctx??=new AudioContext()
      audio.resume().catch(()=>{})
      timer=setTimeout(()=>{
        if(session===here){
@@ -213,11 +268,14 @@ export async function mic(notice,done){
          notice('麦克风启动超时，请确认已授权并使用系统浏览器重试。')
        }
      },60000)
-     const stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,noiseSuppression:true,echoCancellation:true,autoGainControl:true}})
+     const stream=track||await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,noiseSuppression:true,echoCancellation:true,autoGainControl:true}})
      if(session!==here){stream.getTracks().forEach(t=>t.stop());return}
      track=stream
      const input=stream.getAudioTracks()[0]
      input.enabled=false
+     input.onended=()=>{
+       if(track===stream){cancelMic();notice('麦克风已断开，请重新开启。')}
+     }
      do{
        await waitForForeground(pending.signal)
        if(session!==here)return
@@ -264,6 +322,7 @@ export async function mic(notice,done){
      }
      src.connect(proc);proc.connect(ctx.destination)
      recording=true
+     if(conversation)status('连续对话 · 正在收音')
      panel('正在收音','请说话，点红色方块结束。',true)
      preview=startPreview(ctx.sampleRate/16000)
      const start=performance.now()
@@ -272,7 +331,13 @@ export async function mic(notice,done){
        document.querySelector('#remaining').textContent='剩余 '+Math.max(0,secondsLimit-Math.floor(elapsed/1000))+' 秒'
        if(!parts.length&&elapsed>1200)hint.textContent='尚未收到音频，请检查麦克风是否被其他应用占用。'
      },200)
-     timer=setTimeout(()=>mic(notice,done),secondsLimit*1000)
+     timer=setTimeout(()=>{
+       if(here!==session||!recording)return
+       if(conversation&&voiced<0.28){
+        cancelMic()
+        notice('没有听到回答，已结束收音。点麦克风可以继续。')
+       }else mic(notice,done)
+     },secondsLimit*1000)
    }catch(error){
      if(session===here){
        end()
@@ -284,8 +349,10 @@ export async function mic(notice,done){
  }
  busy=true
  const rate=ctx.sampleRate/16000,key=preview?.key||''
- end()
- panel('正在复核语音','字幕可能调整，请确认最终文字后再发送。')
+ end(true)
+ if(conversation)status('连续对话 · 正在识别，收音暂停')
+ panel('正在复核语音','收音已暂停，正在识别本次回答。')
+ let answered=false
  try{
    if(!parts.length){notice('没有收到音频，请等音量条出现后再说话，或检查麦克风权限。');return}
    const pcm=toPCM(parts,rate,Math.min(6,Math.max(1,0.04/peak)))
@@ -303,8 +370,19 @@ export async function mic(notice,done){
    }
    const result=await r.json()
    if(here!==session)return
-   if(result.text){if(!done(result.text))notice(result.corrected?'已按校园词表校正，请核对后发送。':'已转成文字，请确认后发送。')}
+   if(result.text){
+    if(conversation&&/^(停止对话|结束对话|停止收音|关闭麦克风|退出语音)[。！]?$/.test(result.text.trim())){
+     notice('连续对话已结束，已保留表单。');return
+    }
+    answered=done(result.text)
+    if(!answered)notice(result.corrected?'已按校园词表校正，请核对后发送。':'已转成文字，请确认后发送。')
+   }
    else notice(peak<0.006?'收到了音频，但音量偏低，请靠近麦克风。':'收到了声音，但未识别出文字。请用普通话再说一次。')
  }catch(error){if(here===session)notice(error.name==='AbortError'?'识别超时，请检查 Tailscale 连接后重试。':'无法连接语音服务，请检查网络。')}
- finally{if(here===session){busy=false;upload=null;panel()}}
+ finally{
+   if(here===session){
+     busy=false;upload=null;panel();parts=[]
+     if(!answered||!conversation)releaseInput()
+   }
+ }
 }

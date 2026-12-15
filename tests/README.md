@@ -20,3 +20,4 @@
 - `TURNS=1 node tests/tickets.cjs "$URL"` 跑多轮文字办理和后台闭环。
 - `MODEL_TURNS=1 node tests/tickets.cjs "$URL"` 需要板端大模型，逐项检查模型确实返回了字段。
 - `TURN_WAV=/tmp/hall-voices node tests/tickets.cjs "$URL"` 用合成普通话模拟麦克风，走实际识别、追问音频、登记和后台处理。依照 tests/tickets.cjs 的 turns 数组生成各轮 WAV，文件名为 repair0.wav 至 repair4.wav、lost0.wav 至 lost2.wav、book0.wav 至 book3.wav。使用 16 kHz 单声道 PCM。服务端需启用 ASR 和 TTS，浏览器用与测试服务同端口的回环地址访问。
+- 连续对话测试使用同一条模拟音轨依次送入合成语音，每次提问后检查音轨暂停，等播完后自动收音。填好报修单后再单独开启一轮纠错。运行 `node tests/hands-free.cjs "$URL"` 可独立检查停止、后台、复位、切换打字、播放失败、口头结束、静默超时与普通咨询的资源释放。

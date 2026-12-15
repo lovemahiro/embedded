@@ -26,26 +26,37 @@ async function converse(page,key){
 
  const voice=process.env.TURN_WAV
  if(voice)await page.evaluate(()=>{
+  window.grants=0
   navigator.mediaDevices.getUserMedia=async()=>{
+   window.grants++
    const audio=new AudioContext()
    await audio.resume()
-   const output=audio.createMediaStreamDestination(),source=audio.createBufferSource()
-   source.buffer=await audio.decodeAudioData(Uint8Array.from(atob(window.wav),c=>c.charCodeAt(0)).buffer)
-   source.connect(output)
-   source.start(audio.currentTime+.3)
-   source.onended=()=>setTimeout(()=>audio.close(),3500)
+   const output=audio.createMediaStreamDestination()
+   window.track=output.stream.getAudioTracks()[0]
+   window.say=async wav=>{
+    const source=audio.createBufferSource()
+    source.buffer=await audio.decodeAudioData(Uint8Array.from(atob(wav),c=>c.charCodeAt(0)).buffer)
+    source.connect(output)
+    source.start(audio.currentTime+.15)
+   }
    return output.stream
   }
  })
+ let starts=0
  for(const [i,[s,question]] of sequence.entries()){
   if(voice){
    const wav=require('fs').readFileSync(voice+'/'+key+i+'.wav').toString('base64')
-   await page.evaluate(w=>{window.wav=w},wav)
+   // A correction after review is a new session, all other turns are hands-free.
+   const start=i===0||await page.isEnabled('#create')
    const spoken=page.waitForResponse(r=>r.url().includes('/voice/form-'),{timeout:35000})
    const transcript=page.waitForResponse(r=>r.url().endsWith('/listen'),{timeout:25000})
-   await page.tap('#mic')
+   if(start){starts++;await page.tap('#mic')}
+   await page.waitForSelector('#listening.capturing',{timeout:18000})
+   assert.equal(await page.evaluate(()=>window.grants),starts)
+   await page.evaluate(w=>window.say(w),wav)
    console.log('ASR',await (await transcript).json())
    const audio=await spoken
+   assert.equal(await page.evaluate(()=>track.readyState==='live'&&track.enabled),false)
    assert.equal((await audio.body()).toString('ascii',0,4),'RIFF')
   }else{
    await page.fill('#query',s)
@@ -56,6 +67,11 @@ async function converse(page,key){
   console.log(key,i,prompt)
   assert.match(prompt,new RegExp(question))
   assert.equal(await page.locator('.receipt').count(),0)
+ }
+ if(voice&&await page.isEnabled('#create')){
+  assert.equal(await page.evaluate(()=>track.readyState),'ended')
+  assert(await page.isHidden('#handsFree'))
+  console.log('PASS automatic follow-up',key,'microphone grants',starts)
  }
  if(model){
   const results=await Promise.all(replies)

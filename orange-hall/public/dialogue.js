@@ -1,5 +1,5 @@
 import {extract} from './fill.js'
-import {speak,stopSpeech} from './voice.js'
+import {speak,stopSpeech,finishVoice} from './voice.js'
 
 // One instance per open form. Late replies must never affect a new visitor,
 // a different claim, a submission in flight, or a manually edited field.
@@ -16,9 +16,9 @@ export function attachDialogue({root,kind,options,field,values,slots,notice}){
   stopSpeech()
   panel.removeAttribute('aria-busy')
  }
- function read(){
+ function read(follow=false){
   if(question&&!pending&&root.isConnected&&!document.hidden&&document.querySelector('#listening').hidden)
-   speak(question.voice,$('#readPrompt span'),notice)
+   speak(question.voice,$('#readPrompt span'),notice,follow)
  }
  function promptKey(key){
   if(key==='宿舍位置'){
@@ -35,6 +35,7 @@ export function attachDialogue({root,kind,options,field,values,slots,notice}){
  function show(talk=false,prefix=''){
   const missing=keys.filter(k=>!field(k).value.trim())
   const key=missing[0]
+  if(!key)finishVoice()
   question=options.prompts[promptKey(key)]
   $('#next').textContent=prefix+question.text
   $('#filled').textContent=(keys.length-missing.length)+' / '+keys.length+' 项'
@@ -45,11 +46,11 @@ export function attachDialogue({root,kind,options,field,values,slots,notice}){
    root.parentNode.scrollTop=0
    // The microphone callback clears its recording panel before the next microtask.
    const generation=serial
-   if(auto())queueMicrotask(()=>{if(serial===generation&&auto())read()})
+   if(auto())queueMicrotask(()=>{if(serial===generation&&auto())read(!!key)})
   }
  }
  function reset(){
-  interrupt()
+  finishVoice();interrupt()
   for(const k of Object.keys(memo))delete memo[k]
   turns.replaceChildren()
   $('#conversation').hidden=true
@@ -59,7 +60,7 @@ export function attachDialogue({root,kind,options,field,values,slots,notice}){
  function edit(e){
   const k=e.target.name
   if(!keys.includes(k))return
-  interrupt()
+  finishVoice();interrupt()
   if(k==='宿舍位置'){delete memo.block;delete memo.unit}
   if(k==='预约时间'||k==='办理窗口'){
    delete memo.date;delete memo.time;delete memo.period;delete memo.invalid
@@ -68,7 +69,7 @@ export function attachDialogue({root,kind,options,field,values,slots,notice}){
  }
  $('.casegrid').oninput=edit
  $('.casegrid').onchange=edit
- $('#readPrompt').onclick=read
+ $('#readPrompt').onclick=()=>{finishVoice();read()}
  function record(text){
   const li=document.createElement('li')
   li.textContent=text
@@ -138,7 +139,7 @@ export function attachDialogue({root,kind,options,field,values,slots,notice}){
   show(true,prefix)
   record('小橙 · '+$('#next').textContent)
  }
- root.stopTurn=interrupt
+ root.stopTurn=()=>{finishVoice();interrupt()}
  root.readPrompt=read
  show()
  return {reset,show,interrupt}
