@@ -360,10 +360,47 @@ function syncNewForm(){
 
 /* ---------- wiring ---------- */
 
+let cases=[]
+function renderCases(){
+ const rows=cases.filter(x=>(!$('#scope').value||x.kind===$('#scope').value)&&(!$('#pending').checked||x.actions.length))
+ $('#countCases').textContent=rows.length+' 笔 · '+rows.filter(x=>x.state==='待受理').length+' 笔待受理'
+ $('#queue').innerHTML=rows.map(x=>`<details data-case="${x.id}">
+ <summary><b>#${x.id}　${x.kind}</b>　${esc(Object.values(x.fields)[0])}　<span>${x.state}</span></summary>
+ <p>${Object.entries(x.fields).map(([k,v])=>esc(k)+' · '+esc(v)).join('<br>')}</p>
+ <ol>${x.history.map(([t,s,n])=>`<li>${t}　${s}　${esc(n)}</li>`).join('')}</ol>
+ ${x.actions.length?`<input placeholder="填写处理意见，申请人可见" maxlength="200" aria-label="处理意见">
+ ${x.actions.map(state=>`<button class="small" data-state="${state}">${state==='已驳回'?'驳回':(x.state==='待受理'?'受理 · ':'办结 · ')+state}</button>`).join('')}<p role="status"></p>`:''}</details>`).join('')||'暂无工单'
+}
+async function loadCases(){
+ try{
+  cases=(await call('/admin/api/tickets/list',{method:'POST',body:'{}'})).items
+  renderCases()
+ }catch{
+  $('#queue').textContent='无法加载工单，请检查后台口令配置并刷新。'
+ }
+}
+$('#scope').onchange=$('#pending').onchange=renderCases
+$('#reloadCases').onclick=loadCases
+$('#queue').onclick=async event=>{
+ const b=event.target.closest('button[data-state]')
+ if(!b)return
+ const row=b.closest('details'),id=Number(row.dataset.case)
+ const note=$('input',row).value.trim(),msg=$('p[role]',row)
+ if(!note){msg.textContent='请填写处理意见';return}
+ const previous=cases.find(x=>x.id===id).state,state=b.dataset.state
+ if(!confirm('确认将 #'+id+' 更新为「'+state+'」？'))return
+ b.disabled=true
+ try{
+  await call('/admin/api/tickets/update',{method:'POST',body:JSON.stringify({id,previous,state,处理意见:note})})
+  await loadCases()
+ }catch{msg.textContent='处理失败，请刷新核对工单状态。'}
+ finally{b.disabled=false}
+}
 async function load(){
  $('#updated').textContent='正在更新…'
  try{
   const [stats,board]=await Promise.all([call('/admin/api/stats'),call('/admin/api/kb')])
+  await loadCases()
   snapshot=stats
   entries=(board.items||[]).slice()
   $('#auth').hidden=true

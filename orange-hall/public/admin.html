@@ -14,6 +14,7 @@
   <div class="brand"><img src="logo.svg" alt="">校园服务大厅 · 运营看板</div>
   <nav aria-label="看板导航">
     <button data-jump="summary" aria-current="page">概览</button>
+    <button data-jump="cases">业务办理</button>
     <button data-jump="charts">统计图表</button>
     <button data-jump="kb">知识库</button>
     <button data-jump="recent">最近交互</button>
@@ -29,7 +30,14 @@
       <div class="card" data-k="distinct"><span>独立问题数</span><b id="v-distinct">—</b></div>
       <div class="card" data-k="hit"><span>命中率</span><b id="v-hit">—</b></div>
     </div>
-    <p class="hint">只记录问题文本与命中结果，不保存 IP、录音或设备标识。数据保存在香橙派本地 SQLite。</p>
+    <p class="hint">咨询统计记录问题文本与命中结果，业务工单另存表单和处理记录，不保存 IP、录音或设备标识。数据保存在香橙派本地 SQLite。</p>
+  </section>
+  <section id="cases" class="panel">
+    <div class="panelhead"><h2>业务办理</h2><span id="countCases" class="stamp"></span>
+    <select id="scope" aria-label="业务筛选"><option value="">全部业务</option><option>宿舍报修</option><option>失物招领</option><option>窗口预约</option></select>
+    <label><input type="checkbox" id="pending"> 仅未办结</label>
+    <button class="small" id="reloadCases">刷新工单</button></div>
+    <div id="queue"></div>
   </section>
   <section id="charts" class="panel" aria-label="统计图表">
     <div class="panelhead"><h2>提问分布</h2><span class="stamp">按已记录的问题统计</span></div>

@@ -1,8 +1,7 @@
 """SQLite storage for interaction statistics and knowledge base overrides.
 
-Privacy: only the question text, the matched catalog entry, a coarse source
-label and the answer flag are written. Client addresses, audio and device
-identifiers are never stored.
+Tickets store submitted fields, a receipt digest and processing history.
+Client addresses, audio and device identifiers are never stored.
 """
 import json
 import os
@@ -14,6 +13,13 @@ from pathlib import Path
 import kb
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS tickets (
+ id INTEGER PRIMARY KEY, digest TEXT UNIQUE NOT NULL, kind TEXT NOT NULL,
+ fields TEXT NOT NULL, slot TEXT, state TEXT NOT NULL, history TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS reserved_slot ON tickets(slot)
+ WHERE state NOT IN ('已取消','已驳回');
+
 CREATE TABLE IF NOT EXISTS interactions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ts TEXT NOT NULL,

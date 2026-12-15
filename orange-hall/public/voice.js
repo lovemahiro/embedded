@@ -177,7 +177,7 @@ async function boardMic(notice,done){
    }
    const result=await response.json()
    if(remote?.id!==id)return
-   if(result.text){done(result.text);notice(result.corrected?'已按校园词表校正，请核对后发送。':'已转成文字，请确认后发送。')}
+   if(result.text){if(!done(result.text))notice(result.corrected?'已按校园词表校正，请核对后发送。':'已转成文字，请确认后发送。')}
    else notice('没有听清，请靠近香橙派的麦克风重试。')
  }catch{
    if(remote?.id===id)notice('无法连接香橙派语音服务，请重试。')
@@ -303,7 +303,7 @@ export async function mic(notice,done){
    }
    const result=await r.json()
    if(here!==session)return
-   if(result.text){done(result.text);notice(result.corrected?'已按校园词表校正，请核对后发送。':'已转成文字，请确认后发送。')}
+   if(result.text){if(!done(result.text))notice(result.corrected?'已按校园词表校正，请核对后发送。':'已转成文字，请确认后发送。')}
    else notice(peak<0.006?'收到了音频，但音量偏低，请靠近麦克风。':'收到了声音，但未识别出文字。请用普通话再说一次。')
  }catch(error){if(here===session)notice(error.name==='AbortError'?'识别超时，请检查 Tailscale 连接后重试。':'无法连接语音服务，请检查网络。')}
  finally{if(here===session){busy=false;upload=null;panel()}}

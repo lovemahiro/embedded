@@ -19,6 +19,7 @@ import kb
 import speech
 import asr_plus
 import board_mic
+import tickets
 
 PUBLIC = Path(__file__).resolve().parent/"public"
 PRESENCE = Path(os.environ.get("ORANGE_HALL_PRESENCE")
@@ -603,6 +604,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path).path
+        if path.startswith(("/tickets/", "/admin/api/tickets/")):
+            return tickets.handle(self, path, kb.catalog())
         if path in ("/board-mic/start","/board-mic/stop","/board-mic/cancel"):
             return board_mic.handle(self, engines, asr_lock)
         if path == "/search":

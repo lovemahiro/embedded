@@ -1,3 +1,5 @@
+import {shortcuts,openTicket} from './tickets.js'
+import {intent} from './fill.js'
 import {resolve,geometry} from './guide.js'
 import {draw,select} from './map.js'
 import {icon} from './icons.js'
@@ -48,7 +50,7 @@ function openMap(big){
 function fitKeyboard(){
  const viewport=window.visualViewport
  const typing=matchMedia('(any-pointer:coarse) and (min-width:601px)').matches &&
-   document.activeElement?.matches('#query,#filter') && (innerHeight-viewport.height>110 || innerHeight<520)
+   document.activeElement?.matches('#query,#filter,.case input') && (innerHeight-viewport.height>110 || innerHeight<520)
  document.body.classList.toggle('typing',!!typing)
  if(typing){
    document.body.style.setProperty('--visible-height',viewport.height+'px')
@@ -65,11 +67,43 @@ function setRoute(id){
  const p=get(id)
  route.innerHTML=`<div class="pinbox">${icon('arrow')}</div><div><b>南入口 → ${id} ${p.name}</b><p>${geometry(id).instruction}</p></div><button data-action="clear" aria-label="清除路线" title="清除路线">${icon('close')}</button>`
 }
+let placeholder
+function service(kind,first=''){
+ askId++;stopSpeech();cancelMic();notice()
+ active=null;history=[];input.value=''
+ openMap(false);nav('service')
+ const root=document.createElement('div')
+ root.className='case'
+ content.replaceChildren(root)
+ const hide=()=>{input.value='';cancelMic();notice();$('#composer').hidden=true}
+ if(kind==='进度查询')hide()
+ openTicket(root,kind,first,message=>{
+  if(!root.isConnected)return
+  if(!$('#composer').hidden)return notice(message)
+  let error=root.querySelector('.case-error')
+  if(!error){error=document.createElement('p');error.className='case-error';root.append(error)}
+  error.textContent=message
+ },hide)
+}
+function handleText(text,voice=false){
+ if(tab==='service'){
+   const panel=content.querySelector('.case')
+   if(!panel?.fill){notice('请稍候，表单正在加载');return}
+   panel.fill(text);input.value='';notice()
+   return
+ }
+ const kind=intent(text)
+ if(kind)return service(kind,text)
+ if(voice){input.value=text;input.scrollLeft=0}
+ else ask(text)
+}
 function nav(t){
+ document.body.classList.toggle('doing',t==='service')
+ if(placeholder)input.placeholder=t==='service'?'说出办理信息，或在这里输入后发送':placeholder
  tab=t
  all('nav button').forEach(b=>b.setAttribute('aria-current',b.dataset.tab===t?'page':'false'))
  content.scrollTop=0
- $('#composer').hidden=t!=='home'
+ $('#composer').hidden=t!=='home'&&t!=='service'
 }
 const batches=[[6,1,14,19],[2,11,8,16],[18,13,9,7],[15,10,17,4],[0,12,5,3]]
 const rowIcons=['card','doc','wifi','clock']
@@ -80,7 +114,8 @@ function suggestions(){
 function home(){
  nav('home')
  active=null
- content.innerHTML=`<div class="welcome"><div><h1>你好，我是<span>小橙</span></h1><p>想办什么事，或者要去哪里？</p></div><img src="orange.svg" alt="挥手的小橙"></div>
+ content.innerHTML=`<div class="welcome"><div><h1>你好，我是<span>小橙</span></h1><p>说出需求，小橙帮你填表或指路</p></div><img src="orange.svg" alt="挥手的小橙"></div>
+ ${shortcuts}
  <div class="popular"><h2>常见问题</h2><button data-action="shuffle">${icon('refresh')}换一批</button></div><div id="questions"></div>`
  suggestions()
 }
@@ -107,6 +142,7 @@ function filter(){
  }).join('')||'<p class="empty">没有找到匹配项。请换个关键词或选择全部区域。</p>'
 }
 function showTab(t){
+ if(tab==='service')input.value=''
  askId++
  stopSpeech();cancelMic();notice();openMap(false)
  if(t==='home'){if(active)render();else home()}
@@ -215,6 +251,8 @@ function actions(e){
  const b=e.target.closest('button,[data-id]')
  if(!b||!data)return
  const d=b.dataset
+ if(d.service)return service(d.service)
+ if(d.action==='finish')return reset()
  if(d.tab)return showTab(d.tab)
  if('zone' in d){zone=d.zone;filter();return}
  if('zoom' in d){setZoom(+d.zoom?zoom+.5*Number(d.zoom):1);return}
@@ -252,14 +290,14 @@ async function init(){
      if(document.body.classList.contains('typing')&&e.target.closest('button'))e.preventDefault()
    })
    document.addEventListener('click',e=>{
-     if(e.target.closest('button')&&document.activeElement?.matches('#filter,#query'))document.activeElement.blur()
+     if(e.target.closest('button')&&document.activeElement?.matches('#filter,#query,.case input'))document.activeElement.blur()
    },true)
    visualViewport.addEventListener('resize',fitKeyboard)
    document.addEventListener('focusin',fitKeyboard)
    document.addEventListener('focusout',()=>requestAnimationFrame(fitKeyboard))
  }
  $('#reset').onclick=reset
- $('form').onsubmit=e=>{e.preventDefault();if(input.value.trim())input.blur();ask(input.value)}
+ $('form').onsubmit=e=>{e.preventDefault();if(input.value.trim())input.blur();handleText(input.value)}
  if(location.protocol==='https:'){
    input.placeholder='输入问题，或点麦克风说话'
    $('#mic').title='使用本机麦克风'
@@ -269,7 +307,8 @@ async function init(){
    $('#mic').title='使用香橙派上的麦克风'
    $('#mic').setAttribute('aria-label',$('#mic').title)
  }
- $('#mic').onclick=()=>mic(notice,s=>{input.value=s;input.scrollLeft=0})
+ placeholder=input.placeholder
+ $('#mic').onclick=()=>mic(notice,s=>{handleText(s,true);return tab==='service'})
  document.addEventListener('keydown',e=>{
    if(e.key==='Escape')openMap(false)
    if(e.target.matches('.counter')&&['Enter',' '].includes(e.key)){e.preventDefault();actions(e)}
@@ -282,7 +321,7 @@ async function init(){
    if(Date.now()-idle>120000)reset()
    else if(Date.now()-idle>105000&&!$('#prompt').open)$('#prompt').showModal()
  },1000)
- window.addEventListener('pagehide',()=>{stopSpeech();cancelMic()})
+ window.addEventListener('pagehide',()=>{stopSpeech();cancelMic();if(tab==='service')reset()})
  let interrupted=false
  document.addEventListener('visibilitychange',()=>{
    if(document.hidden){

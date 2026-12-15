@@ -149,9 +149,9 @@ function keepEntry() {
   if (!index?.length || flow) return
   if (!content.querySelector('.welcome')) return
   if (content.querySelector('[data-flow="open"]')) return
-  const anchor = content.querySelector('.popular') || content.querySelector('#questions')
+  const anchor = content.querySelector('.popular')
   if (!anchor) return
-  anchor.insertAdjacentHTML('beforebegin', entry())
+  anchor.insertAdjacentHTML('afterbegin', entry())
 }
 
 /* ---------- the flow view ---------- */

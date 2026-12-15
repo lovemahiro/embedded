@@ -8,3 +8,6 @@
 - `node tests/browser.cjs http://127.0.0.1:18891` 仅对隔离服务执行，会写测试统计。需要 playwright-core 和 Edge。默认使用 msedge，可用 CHANNEL 指定浏览器。模拟在场状态和一次模型回退，其他步骤请求真实测试服务。检查 20 个窗口、自动朗读 WAV、追问、拒答与重置。
 - 隔离服务示例为 `ORANGE_HALL_DB="$(mktemp -d)/test.db" python3 orange-hall/server.py --port 18891`。运行前确认该端口空闲。不要把测试服务绑定在公网。
 - `node tests/tablet.cjs http://127.0.0.1:18891` 在隔离服务上模拟 8 种触屏尺寸和键盘压缩视口，验证点击地图、缩放、输入发送和指南搜索。依赖与 browser.cjs 相同。
+
+- `python3 tests/test_tickets.py` 检查工单权限、并发占位、重试、取消、驳回和进度查询。
+- 在空的临时数据库、临时 ADMIN_TOKEN 下启动隔离服务。使用相同环境变量运行 `node tests/tickets.cjs http://127.0.0.1:18891` 检查三项业务和关联认领。默认输入文字。设置 WAV_PREFIX 为合成音频绝对路径前缀可启用模拟麦克风，文件后缀分别为 repair.wav、lost.wav、book.wav，内容见测试用例。仅对本机测试使用，勿向生产库写测试工单。

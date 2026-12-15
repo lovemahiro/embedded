@@ -54,7 +54,7 @@ Environment=HALL_MIC_SOURCE=替换为麦克风输入源名称
 
 - 问答检索：前台输入的问题先交给服务端 BM25 检索（`kb.py`，对 hall.json 的 20 个点位与 30 条事项建索引，中文按单字加相邻两字切分，零第三方依赖）。前台优先使用 `guide.js` 的本地词组规则，**本地没有结论时**才采用 `/search` 的检索结果作兜底，因此服务未重启、模型未加载时前台体验不变。检索之后还可以交给本地模型生成一句口语化回答，见「本地大模型问答」。
 - 统计与改写：每次前台提问写入 `~/.local/share/orange-hall/interactions.db`，只存问题文本、命中条目和是否命中。后台修改知识库写入同一数据库的 `kb_overrides` 表，保存后立即重建检索索引，无需重启服务；点「还原」删除改动，条目回落为 hall.json 的原始内容。
-- 配置：数据库位置用 `ORANGE_HALL_DB=/某个路径/interactions.db` 环境变量覆盖；后台口令由环境变量 `ADMIN_TOKEN` 控制，实际取值放在 `~/.config/orange-hall/admin.env`（权限 600），由 `~/.config/systemd/user/orange-hall.service.d/admin-auth.conf` 的 `EnvironmentFile=` 注入 —— **口令不写进 unit，也不进仓库**。设置后 `/admin/api/*` 必须带 `X-Admin-Token`，否则 403；页面会提示输入一次，存在 `sessionStorage`。不设置则完全不校验（仅限课堂受信局域网）。
+- 配置：数据库位置用 `ORANGE_HALL_DB=/某个路径/interactions.db` 环境变量覆盖；后台口令由环境变量 `ADMIN_TOKEN` 控制，实际取值放在 `~/.config/orange-hall/admin.env`（权限 600），由 `~/.config/systemd/user/orange-hall.service.d/admin-auth.conf` 的 `EnvironmentFile=` 注入 —— **口令不写进 unit，也不进仓库**。设置后 `/admin/api/*` 必须带 `X-Admin-Token`，否则 403；页面会提示输入一次，存在 `sessionStorage`。不设置则关闭工单业务，其他模块不校验（仅限课堂受信局域网）。
 - 图表是 canvas 手绘的，没有引入图表库；CSP 为 `default-src 'self'`，因此页面不引用外部脚本、也不写内联脚本。
 - 新增或替换 public 下的静态文件后必须重启服务：`systemctl --user restart orange-hall.service`。服务在启动时一次性读取 public 目录。
 
@@ -88,7 +88,7 @@ Environment=HALL_MIC_SOURCE=替换为麦克风输入源名称
 
 `EnvironmentFile` 注入的变量会覆盖 unit 里的 `Environment=`，所以把口令写回 unit 不只是多余，还会让人搞不清哪个值在生效。
 
-设置之后，`/admin/api/*` 必须带 `X-Admin-Token` 请求头：缺失或不正确都返回 403，`admin.html` 会弹出输入框，输入一次后存在 `sessionStorage`。`/search`、`/ask`、`/voice/*` 和首页都不需要口令。不设置 `ADMIN_TOKEN` 则完全不校验，只适合课堂受信局域网。
+设置之后，`/admin/api/*` 必须带 `X-Admin-Token` 请求头：缺失或不正确都返回 403，`admin.html` 会弹出输入框，输入一次后存在 `sessionStorage`。`/search`、`/ask`、`/voice/*` 和首页都不需要口令。不设置 `ADMIN_TOKEN` 则关闭工单业务，其他模块不校验，只适合课堂受信局域网。
 
 轮换口令：改文件后重启服务即可，不必动 unit。
 
@@ -167,3 +167,13 @@ systemctl --user enable --now orange-hall.service
 - 词表使用窗口名、别名和校园术语。可编辑识别结果，核对后手动发送。默认不保存录音，提交后的问题仍按现有规则计入统计。
 - 未装增强包、复核模型加载失败或返回空文本时，最终识别尝试原有 Vosk。字幕失败不会阻止最终识别。通过 /health 的 asr_engine、captions 和 campus_terms 查看状态。
 - 局域网 HTTP 远程调用板载麦克风保留 8 秒限制，只有整句复核。平板通过私有 HTTPS 入口使用本机麦克风。
+
+## 线上办理（课程演示）
+
+使用私有 HTTPS 入口或本机首页。必须设置 ADMIN_TOKEN 才能启用工单。数据库沿用 ORANGE_HALL_DB，应用启动时自动建表。只使用虚构资料，无校方业务接口。不要把后台或工单接口加入公网访客服务。
+
+1. 点麦克风说「三号楼五零二室空调不制冷，帮我报修」「我在图书馆捡到一把蓝色雨伞」「预约明天上午十点去校园卡窗口补办」。也可以先点业务入口，再分次说。语音识别沿用现有模型，浏览器按本地规则提取字段。核对缺失或有误的内容，点确认提交。
+2. 保存查询码。系统只存其摘要和申请资料、办理记录。持码可查详情及在可取消状态撤销申请，勿分享。点结束办理清屏。演示数据会持续保存在板上。
+3. 工作人员在 admin.html 进入“业务办理”，刷新工单，展开详情并填写处理意见。受理后可办结或驳回。后台沿用同一管理口令，结束后关闭后台标签页。
+4. 招领单受理后展示物品和地点。访客在“失物招领”展开招领公告，搜索后提交特征申请认领。工作人员核实后在认领单上办结，同时关闭原招领单。寻物单由工作人员核对后单独办结。
+5. 预约暂用北京时间今天起七天内的工作日，每窗口每天 9、10、11、14、15、16 点各一个名额，提交即占位，取消或驳回释放。此规则不代表学校实际开放时间。

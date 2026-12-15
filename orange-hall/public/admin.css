@@ -102,3 +102,12 @@ footer{display:flex;align-items:center;justify-content:space-between;width:93.6%
  .kbtable td:last-child{width:auto}
  body.admin footer{width:95%;font-size:12px}
 }
+#queue{overflow:auto;max-height:60vh;overflow-wrap:anywhere}
+#queue details{padding:10px 16px;background:#f6f8fb;border-radius:14px;margin-bottom:8px;line-height:1.8}
+#queue summary{cursor:pointer;padding:8px 0}
+#queue span,#queue p[role]{color:var(--deep)}
+#queue ol{font-size:.9rem;color:var(--muted)}
+#queue input,#scope{font:inherit;background:white;border:1px solid #bdcde1;padding:10px;border-radius:10px}
+#queue input{width:min(100%,440px);margin-right:14px}
+#queue button{min-height:44px;margin-right:8px}
+@media(min-width:801px) and (max-width:1250px){body.admin nav{display:none}}

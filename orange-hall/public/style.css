@@ -270,6 +270,64 @@ body.greet-wait header,body.greet-wait main,body.greet-wait footer{opacity:.16;f
 #mic.live:before{content:"";width:16px;height:16px;background:white;border-radius:4px}
 #composer:has(#listening:not([hidden])) #notice{display:none}
 #caption{font-size:1.12rem;font-weight:550;line-height:1.55;max-height:3.1em;overflow:auto;margin-top:10px;color:#fff;overflow-wrap:anywhere}
+
+/* Online services */
+.services{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:14px}
+.services button{border-radius:14px;min-height:72px;flex-direction:column;font-size:.9rem;font-weight:650;gap:6px;color:#ab430f;background:#fff1e6}
+.services svg{width:24px;height:24px}
+.services button:nth-child(2){color:#2362a9;background:#edf5ff}
+.services button:nth-child(3){color:#107460;background:#e2f8f0}
+.services button:last-child{color:#6145ad;background:#f1edff}
+.services button:hover{box-shadow:inset 0 0 0 2px currentColor}
+body.doing main{display:flex;max-width:920px}
+body.doing #assistant{flex:1}
+body.doing #map{display:none}
+.case{padding:16px 0 22px;overflow-wrap:anywhere}
+.casehead,.casebar{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.casehead{border-bottom:1px solid var(--edge);padding-bottom:12px;margin-bottom:16px}
+.case button, .case summary{min-height:44px;font-weight:600;color:#415673;cursor:pointer}
+.case summary{line-height:44px}
+.casehead h2{font-size:1.17rem}
+.case .go{background:#d34a0c;color:white;padding:0 24px;min-height:50px;border-radius:14px}
+.case .go:disabled{opacity:.55}
+.casebar{margin-top:16px}
+.casegrid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.casegrid label:nth-child(odd):last-child{grid-column:1/-1}
+.case label{display:block;font-weight:600;font-size:.92rem;margin-top:12px;min-width:0}
+.case input,.case select{display:block;font:inherit;font-weight:400;width:100%;background:white;border:1px solid #bdcde1;border-radius:12px;color:inherit;padding:12px;margin-top:7px;min-height:50px}
+.case input:focus,.case select:focus{outline:2px solid var(--orange)}
+.speechTip,.receipt{border-radius:16px;background:#fff4e9;padding:16px 20px;line-height:1.6}
+.speechTip b,.receipt b,#next,.case-error{color:#b43f09}
+.receipt strong{letter-spacing:.06em;font-size:1.2rem;user-select:all}
+.case p,.case li{line-height:1.65;margin-top:10px}
+.case li::marker{color:var(--orange)}
+.case li p,#heard:empty{margin:0}
+.case .caution,#heard,.caseinfo{color:var(--muted);font-size:.88rem}
+#found button{display:flex;color:#2362a9;text-align:left}
+@media(max-height:920px),(max-width:800px){
+ .services{margin-top:9px;gap:6px}
+ .services button{min-height:56px;gap:3px;font-size:14px}
+ .services svg{width:20px;height:20px}
+ #content .welcome{min-height:clamp(90px,14vh,130px)}
+ #content .popular{min-height:46px}
+}
+@media(min-width:601px) and (orientation:portrait) and (any-pointer:coarse){
+ #content .welcome{min-height:9vh}
+ .services button{flex-direction:row;min-height:46px;gap:6px}
+ .services{margin-top:6px}
+ body.doing #assistant{height:auto}
+}
+@media(max-height:670px) and (min-width:801px){
+ #content .welcome{min-height:78px}
+ #questions{grid-template-rows:repeat(4,minmax(44px,1fr));gap:5px}
+ .services button{min-height:50px}
+}
+@media(max-width:600px){
+ .casegrid{grid-template-columns:1fr;gap:0}
+ .services button{font-size:13px}
+ body.doing #assistant{height:auto;min-height:75svh}
+ body.doing #composer{position:sticky;bottom:0;background:white}
+}
 /* Guided flow view (public/flow.js). Same palette and radii as above; the entry
    sits between the welcome banner and 常见问题 so the layout is unchanged. */
 .flowentry{width:100%;display:flex;align-items:center;gap:.8em;text-align:left;font-weight:600;background:linear-gradient(100deg,#fff1e0,#fff7ee);border:1px solid #ffd9bd;border-radius:14px;min-height:clamp(50px,7.6vh,68px);margin:0 0 clamp(8px,1.4vh,16px);padding:.5em 1em}
@@ -320,3 +378,23 @@ body.greet-wait header,body.greet-wait main,body.greet-wait footer{opacity:.16;f
  .flowdetail{font-size:.95rem}
 }
 
+.popular .flowentry{order:1;width:auto;min-height:40px;padding:4px 9px;margin:0;gap:4px;color:var(--deep);font-size:14px}
+.popular .flowentry .sym,.popular .flowentry em,.popular .flowentry .flowtag{display:none}
+.popular .flowentry b{font-size:14px}
+.popular [data-action]{order:2}
+@media (any-pointer:coarse) and (min-width:601px) and (orientation:portrait) and (max-height:1100px){
+ body:not(.admin) main{grid-template-rows:minmax(380px,44fr) minmax(420px,56fr)}
+}
+@media(max-width:400px){
+ .popular h2{font-size:16px}
+ .popular .flowentry{padding:4px}
+ .popular .flowentry b{font-size:12px}
+}
+@media(min-width:601px) and (max-height:820px){
+ .case{padding:8px 0 12px}
+ .casehead{padding-bottom:6px;margin-bottom:10px}
+ .casegrid{row-gap:0}
+ .speechTip{padding:10px 16px}
+ .case p,.casebar{margin-top:7px}
+ .case label{margin-top:8px}
+}
