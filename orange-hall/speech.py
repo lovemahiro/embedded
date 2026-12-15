@@ -89,7 +89,7 @@ def phrases(data):
         if item["place"] != "C07":
             txt += "请准备：" + item["needs"] + "。"
         else:
-            for a,b in [("8:30","八点半"),("12:00","十二点"),("13:30","一点半"),("17:00","五点")]:
+            for a,b in [("8:30","八点半"),("11:30","十一点半"),("14:30","两点半"),("17:30","五点半")]:
                 txt = txt.replace(a,b)
         result[str(n)] = txt
     for p in data["places"]:

@@ -57,7 +57,7 @@ STOPWORDS = frozenset("""
 # blanked in the query only - documents keep them, and a query that still holds
 # its subject ("助学金怎么申请") is untouched. Longest first, so 办理 precedes 办.
 FILLER_PHRASES = ("办理", "申请", "流程", "手续", "需要", "材料", "带什么", "办")
-UNSUPPORTED = re.compile(r"多少钱|价格|费用多少|收费标准|多少元|联系电话|电话号码|几天办好|多久|代办")
+UNSUPPORTED = re.compile(r"多少钱|价格|费用多少|收费标准|多少元|电话|几天办好|多久|代办|食堂|菜单")
 
 
 def normalize(text):
