@@ -67,7 +67,7 @@ function setRoute(id){
  const p=get(id)
  route.innerHTML=`<div class="pinbox">${icon('arrow')}</div><div><b>南入口 → ${id} ${p.name}</b><p>${geometry(id).instruction}</p></div><button data-action="clear" aria-label="清除路线" title="清除路线">${icon('close')}</button>`
 }
-let placeholder
+let placeholder,audioChosen=false
 function service(kind,first=''){
  askId++;stopSpeech();cancelMic();notice()
  active=null;history=[];input.value=''
@@ -75,7 +75,7 @@ function service(kind,first=''){
  const root=document.createElement('div')
  root.className='case'
  content.replaceChildren(root)
- const hide=()=>{input.value='';cancelMic();notice();$('#composer').hidden=true}
+ const hide=()=>{input.value='';stopSpeech();cancelMic();notice();$('#composer').hidden=true}
  if(kind==='进度查询')hide()
  openTicket(root,kind,first,message=>{
   if(!root.isConnected)return
@@ -86,6 +86,9 @@ function service(kind,first=''){
  },hide)
 }
 function handleText(text,voice=false){
+ if(voice&&!audioChosen&&(tab==='service'||intent(text))){
+   auto=true;audioState()
+ }
  if(tab==='service'){
    const panel=content.querySelector('.case')
    if(!panel?.fill){notice('请稍候，表单正在加载');return}
@@ -98,6 +101,7 @@ function handleText(text,voice=false){
  else ask(text)
 }
 function nav(t){
+ content.querySelector('.case')?.stopTurn?.()
  document.body.classList.toggle('doing',t==='service')
  if(placeholder)input.placeholder=t==='service'?'说出办理信息，或在这里输入后发送':placeholder
  tab=t
@@ -243,7 +247,7 @@ function reset(){
  askId++
  cancelMic();stopSpeech();notice()
  input.value='';history=[];batch=0;active=null
- auto=false;audioState();openMap(false);setRoute();home()
+ audioChosen=false;auto=false;audioState();openMap(false);setRoute();home()
  $('#prompt').close();idle=Date.now()
  window.scrollTo(0,0)
 }
@@ -281,7 +285,7 @@ async function init(){
  home();setRoute();resetZoom()
  document.addEventListener('click',actions)
  $('#maptoggle').onclick=()=>openMap(!map.classList.contains('big'))
- $('#audio').onclick=()=>{auto=!auto;stopSpeech();audioState();notice(auto?'已开启自动朗读':'已关闭自动朗读');if(auto)read()}
+ $('#audio').onclick=()=>{audioChosen=true;auto=!auto;stopSpeech();audioState();notice(auto?'已开启自动朗读':'已关闭自动朗读');if(auto){if(tab==='service')content.querySelector('.case')?.readPrompt?.();else read()}}
  $('#full').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen()}catch{notice('当前浏览器不支持全屏显示。')}}
  document.onfullscreenchange=()=>{$('#full').title=document.fullscreenElement?'退出全屏':'全屏显示';$('#full').setAttribute('aria-label',$('#full').title)}
  if(window.visualViewport){

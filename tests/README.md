@@ -11,3 +11,12 @@
 
 - `python3 tests/test_tickets.py` 检查工单权限、并发占位、重试、取消、驳回和进度查询。
 - 在空的临时数据库、临时 ADMIN_TOKEN 下启动隔离服务。使用相同环境变量运行 `node tests/tickets.cjs http://127.0.0.1:18891` 检查三项业务和关联认领。默认输入文字。设置 WAV_PREFIX 为合成音频绝对路径前缀可启用模拟麦克风，文件后缀分别为 repair.wav、lost.wav、book.wav，内容见测试用例。仅对本机测试使用，勿向生产库写测试工单。
+
+### 多轮办理回归
+
+在临时测试库和测试口令下运行，所有浏览器脚本需要 playwright-core 和 Edge。以下命令假设隔离服务地址已存入 URL 环境变量，测试口令已导出为 ADMIN_TOKEN。
+
+- `node tests/dialogue.cjs "$URL"` 验证日期分轮、半点和冲突时段、改口、手动修改、模型离线、重置和禁止自动提交。
+- `TURNS=1 node tests/tickets.cjs "$URL"` 跑多轮文字办理和后台闭环。
+- `MODEL_TURNS=1 node tests/tickets.cjs "$URL"` 需要板端大模型，逐项检查模型确实返回了字段。
+- `TURN_WAV=/tmp/hall-voices node tests/tickets.cjs "$URL"` 用合成普通话模拟麦克风，走实际识别、追问音频、登记和后台处理。依照 tests/tickets.cjs 的 turns 数组生成各轮 WAV，文件名为 repair0.wav 至 repair4.wav、lost0.wav 至 lost2.wav、book0.wav 至 book3.wav。使用 16 kHz 单声道 PCM。服务端需启用 ASR 和 TTS，浏览器用与测试服务同端口的回环地址访问。

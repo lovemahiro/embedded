@@ -1,5 +1,5 @@
 import {icon} from './icons.js'
-import {extract} from './fill.js'
+import {attachDialogue} from './dialogue.js'
 
 const kinds=['宿舍报修','失物招领','窗口预约','进度查询']
 const examples=['3号楼502的空调不制冷','在图书馆捡到一把蓝色雨伞','预约明天上午十点去校园卡窗口补办']
@@ -24,10 +24,14 @@ export async function openTicket(root,kind,first,notice,hideComposer){
  const error=e=>{if(root.isConnected)notice(e.message||'网络异常，请重试')}
  const run=async(b,fn)=>{
   b.disabled=true
-  try{await fn()}catch(e){error(e)}finally{b.disabled=false}
+  try{await fn()}catch(e){error(e)}finally{
+   if(b.id==='create'&&b.isConnected)dialogue.show()
+   else b.disabled=false
+  }
  }
  function result(item,code){
   if(!root.isConnected)return
+  root.stopTurn?.()
   hideComposer()
   root.innerHTML=`<div class="casehead"><h2>${item.kind} · #${item.id}</h2><button data-action="finish">结束办理</button></div>
   <div class="receipt"><b>${item.state}</b><p>请保存查询码，凭码可查看详情。离开前请点结束办理。</p><strong>${code.match(/.{4}/g).join(' ')}</strong></div>
@@ -57,10 +61,14 @@ export async function openTicket(root,kind,first,notice,hideComposer){
  const lost=kind===kinds[1],book=kind===kinds[2]
  const choices={...opts.choices,办理窗口:opts.windows,预约时间:[]}
  choices.登记类型=['寻物','招领']
- work.innerHTML=`<div class="speechTip"><b>语音填表</b>　试着说「${examples[kinds.indexOf(kind)]}」<p id="heard"></p></div>
- ${lost?'<details><summary>查看招领公告，申请认领</summary><input id="keyword" placeholder="搜索物品或地点" autocomplete="off"><div id="found"></div></details>':''}
+ work.innerHTML=`<div class="speechTip">
+ <div class="turnhead"><b>小橙帮你办</b><small id="filled"></small>
+ <button id="readPrompt">${icon('sound')}<span>朗读</span></button></div>
+ <p id="next" role="status"></p><p id="heard">试着说「${examples[kinds.indexOf(kind)]}」</p>
+ <details id="conversation" hidden><summary>本次对话</summary><ol id="turns"></ol></details></div>
+ ${lost?'<details id="lostList"><summary>查看招领公告，申请认领</summary><input id="keyword" placeholder="搜索物品或地点" autocomplete="off"><div id="found"></div></details>':''}
  <div class="casegrid">${keys.map(k=>`<label>${k}${choices[k]?`<select name="${k}">${selectOptions(choices[k])}</select>`:`<input name="${k}" autocomplete="off" maxlength="${['物品','地点','宿舍位置'].includes(k)?32:120}">`}</label>`).join('')}</div>
- <p id="next" role="status"></p><p class="caution">课程演示 · 请勿填写真实个人信息。${lost?'招领受理后公开物品和地点，特征仅供核验。':book?'仅开放未来七天工作日整点，每窗口每时段一人。':''}</p>
+ <p class="caution">课程演示 · 请勿填写真实个人信息。${lost?'招领受理后公开物品和地点，特征仅供核验。':book?'仅开放未来七天工作日整点，每窗口每时段一人。':''}</p>
  <div class="casebar">${button('确认提交','create')}</div>`
  const field=k=>$('[name="'+k+'"]')
  const values=()=>Object.fromEntries(keys.map(k=>[k,field(k).value.trim()]))
@@ -71,15 +79,10 @@ export async function openTicket(root,kind,first,notice,hideComposer){
   time.value=old
  }
  if(book){slots();field('办理窗口').onchange=slots}
- function hint(){
-  const key=keys.find(k=>!field(k).value.trim())
-  $('#next').textContent=key?'请补充'+key+'，可继续说话或手动填写。':'信息已填好，请核对后提交。'
- }
- work.oninput=hint
- work.onchange=hint
+ const dialogue=attachDialogue({root,kind,options:opts,field,values,slots,notice})
  if(lost){
-  $('details').ontoggle=async()=>{
-   if(!$('details')?.open)return
+  $('#lostList').ontoggle=async()=>{
+   if(!$('#lostList')?.open)return
    try{
     const {items}=await api('lost')
     const render=()=>{
@@ -96,9 +99,9 @@ export async function openTicket(root,kind,first,notice,hideComposer){
        field('地点').value=item.location
        field('物品').readOnly=field('地点').readOnly=true
        field('特征说明').value=''
-       $('details').open=false
-       $('summary').textContent='认领招领单 #'+ref+' · 点击更换'
-       hint()
+       $('#lostList').open=false
+       $('#lostList summary').textContent='认领招领单 #'+ref+' · 点击更换'
+       dialogue.reset()
       }
       list.append(b)
      }
@@ -108,36 +111,19 @@ export async function openTicket(root,kind,first,notice,hideComposer){
    }catch(e){error(e)}
   }
  }
- root.fill=text=>{
-  const before=values()
-  const parsed=extract(kind,text,opts,before)
-  const missing=keys.filter(k=>!before[k])
-  if(!Object.keys(parsed).length&&missing.length===1&&!choices[missing[0]]){
-   parsed[missing[0]]=text
-  }
-  $('#heard').textContent='识别内容 · '+text
-  for(const [k,v] of Object.entries(parsed)){
-   const f=field(k)
-   if(ref&&k!=='特征说明')continue
-   f.value=v.slice(0,f.maxLength>0?f.maxLength:120)
-   if(k==='办理窗口')slots()
-  }
-  hint()
-  if(!Object.keys(parsed).length)$('#next').textContent='没有匹配到字段，请参考示例或手动填写。'
-  if('预约时间' in parsed&&!field('预约时间').value)$('#next').textContent='时间不完整或该时段不可用，请手动选择空闲时段。'
- }
- hint()
  if(first)root.fill(first)
+ else dialogue.show(true)
  // Cancellation and submission never run from the speech callback.
 
  $('#create').onclick=e=>run(e.target,async()=>{
+  dialogue.interrupt()
   const fields=values()
   const missing=keys.find(k=>!fields[k])
-  if(missing){field(missing).focus();hint();return}
+  if(missing){field(missing).focus();dialogue.show();return}
   if(ref)fields.关联招领单=ref
   try{result(await api('create',{kind,fields,code}),code)}
   catch(err){
-   if(book&&root.isConnected){opts=await api('options');slots();hint()}
+   if(book&&root.isConnected){opts=await api('options');slots();dialogue.show()}
    throw err
   }
  })

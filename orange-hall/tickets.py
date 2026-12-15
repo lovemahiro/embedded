@@ -8,6 +8,7 @@ import re
 import sqlite3
 
 import admin
+import dialogue
 
 FIELDS = {
     "宿舍报修": ("宿舍位置", "故障类型", "故障描述"),
@@ -58,7 +59,7 @@ def perform(db, op, body, places):
     if op == "options":
         busy = [r[0] for r in db.execute(
             "SELECT slot FROM tickets WHERE slot IS NOT NULL AND state NOT IN ('已取消','已驳回')") if r[0].split('|')[-1] > stamp]
-        return dict(fields=FIELDS, choices=CHOICES, windows=places, slots=schedule(),
+        return dict(prompts=dialogue.PROMPTS, fields=FIELDS, choices=CHOICES, windows=places, slots=schedule(),
                     today=stamp[:10], busy=busy)
     if op == "lost":
         rows = db.execute("SELECT id,fields FROM tickets WHERE state='核验中' ORDER BY id DESC")

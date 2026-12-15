@@ -20,6 +20,7 @@ import speech
 import asr_plus
 import board_mic
 import tickets
+import dialogue
 
 PUBLIC = Path(__file__).resolve().parent/"public"
 PRESENCE = Path(os.environ.get("ORANGE_HALL_PRESENCE")
@@ -34,6 +35,7 @@ catalog = json.dumps(DATA, ensure_ascii=False).replace("<",r"\u003c").encode()
 mime, page = FILES["/index.html"]
 FILES["/"] = FILES["/index.html"] = (mime, page.replace(b'id="catalog">{}', b'id="catalog">'+catalog))
 PHRASES = speech.phrases(DATA)
+PHRASES.update({v["voice"]: v["text"] for v in dialogue.PROMPTS.values()})
 # Preserve conditions, paid-service instructions and privacy notices verbatim.
 VERBATIM = {f"Q{i:02d}" for i, item in enumerate(DATA["faq"], 1) if item.get("verbatim")}
 ASKS_MATERIALS = re.compile(r"材料|带什么|带啥|带哪些|需要什么|哪些证件|准备什么")
@@ -199,22 +201,20 @@ def presence_available():
 
 
 # --- Local language model ---------------------------------------------------
-# The desk asks qwen3:8b for a spoken answer. The model runs under Ollama on
-# the demonstration laptop, which the board reaches through a reverse SSH
-# tunnel terminating on 127.0.0.1:11434: nothing leaves the classroom network,
-# and only the question text is sent. Every call here is optional - the desk
-# must keep answering from kb.py alone when the tunnel is down.
+# Keep the existing Ollama tunnel as a selectable backend. Draft extraction
+# is confined to the explicitly configured board-local llama.cpp service.
+LOCAL_CPP = os.getenv("ORANGE_HALL_LLM_BACKEND") == "llama.cpp"
 LLM_URL = os.environ.get("ORANGE_HALL_LLM", "http://127.0.0.1:11434").rstrip("/")
 LLM_MODEL = os.environ.get("ORANGE_HALL_LLM_MODEL", "qwen3:8b")
-LLM_CHAT_PATH = "/api/chat"
-LLM_TAGS_PATH = "/api/tags"
+LLM_CHAT_PATH = "/v1/chat/completions" if LOCAL_CPP else "/api/chat"
+LLM_TAGS_PATH = "/health" if LOCAL_CPP else "/api/tags"
 LLM_CONNECT_TIMEOUT = 3.0   # a missing tunnel is known in milliseconds
 try:
     LLM_TIMEOUT = float(os.environ.get("ORANGE_HALL_LLM_TIMEOUT", "60"))
 except ValueError:
     LLM_TIMEOUT = 60.0      # read timeout once the model is generating
 LLM_PROBE_TIMEOUT = 2.0     # /health must stay fast, so the probe is short
-LLM_PROBE_TTL = 30.0        # ... and its result is reused for half a minute
+LLM_PROBE_TTL = 5.0 if LOCAL_CPP else 30.0
 LLM_LOCK_WAIT = 70.0        # a second question may queue behind one generation
 LLM_MAX_TOKENS = 140        # about 60 Chinese characters, measured on device
 LLM_ANSWER_LIMIT = 160      # hard stop: a runaway reply cannot fill the desk
@@ -261,7 +261,7 @@ def llm_prompt(question, results):
             f"问题：{question}")
 
 
-def llm_chat(messages, num_predict=LLM_MAX_TOKENS):
+def llm_chat(messages, num_predict=LLM_MAX_TOKENS, *, structured=False):
     """POST one non-streaming chat request and return the decoded reply.
 
     ``think`` must stay false. With thinking enabled qwen3 spends the entire
@@ -270,15 +270,20 @@ def llm_chat(messages, num_predict=LLM_MAX_TOKENS):
     read use different timeouts: ``urlopen`` would apply one limit to both.
     """
     host, port, path = llm_endpoint(LLM_CHAT_PATH)
-    body = json.dumps({"model": LLM_MODEL, "stream": False, "think": False,
-                       "keep_alive": "30m",
-                       "options": {"temperature": 0.0, "num_predict": int(num_predict)},
-                       "messages": messages}, ensure_ascii=False).encode("utf-8")
+    payload = {"model": LLM_MODEL, "stream": False, "messages": messages}
+    if LOCAL_CPP:
+        payload.update(temperature=0, max_tokens=int(num_predict))
+        if structured:
+            payload["response_format"] = {"type": "json_object"}
+    else:
+        payload.update(think=False, keep_alive="30m",
+                       options={"temperature": 0.0, "num_predict": int(num_predict)})
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     connection = http.client.HTTPConnection(host, port, timeout=LLM_CONNECT_TIMEOUT)
     try:
         connection.connect()
         if connection.sock is not None:
-            connection.sock.settimeout(LLM_TIMEOUT)
+            connection.sock.settimeout(min(LLM_TIMEOUT, 16) if structured else LLM_TIMEOUT)
         connection.request("POST", path, body=body,
                            headers={"Content-Type": "application/json"})
         response = connection.getresponse()
@@ -291,13 +296,42 @@ def llm_chat(messages, num_predict=LLM_MAX_TOKENS):
     value = json.loads(raw.decode("utf-8"))
     if not isinstance(value, dict):
         raise ValueError("model reply is not an object")
+    if LOCAL_CPP:
+        choice = value["choices"][0]
+        if not isinstance(choice, dict):
+            raise ValueError("invalid completion")
+        if choice.get("finish_reason") == "length" and num_predict != 1:
+            raise LlmEmpty("incomplete reply")
+        return {"message": choice["message"]}
     return value
+
+
+def interpret_turn(prompt):
+    if not LOCAL_CPP or llm_endpoint(LLM_CHAT_PATH)[0] != "127.0.0.1":
+        return None
+    if not llm_lock.acquire(False):
+        return None
+    try:
+        reply = llm_chat([{"role": "user", "content": prompt}], 62, structured=True)
+        return reply["message"]["content"]
+    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError,
+            IndexError, LlmEmpty, LlmStatus):
+        return None
+    finally:
+        llm_lock.release()
 
 
 def llm_answer(question, results):
     """One grounded answer for the question. Raises on every failure."""
-    reply = llm_chat([{"role": "system", "content": LLM_SYSTEM},
-                      {"role": "user", "content": llm_prompt(question, results)}])
+    if LOCAL_CPP:
+        fields = next((e["fields"] for e in kb.items() if e["id"] == results[0]["id"]), {})
+        if not fields.get("answer"):
+            raise LlmEmpty("no grounded answer")
+        prompt = "仅据资料用一句中文回答，保留关键步骤，勿编造。资料：" + fields["answer"]
+        reply = llm_chat([{"role": "user", "content": prompt + " 问题：" + question}])
+    else:
+        reply = llm_chat([{"role": "system", "content": LLM_SYSTEM},
+                          {"role": "user", "content": llm_prompt(question, results)}])
     message = reply.get("message")
     text = " ".join(str(message.get("content") or "").split()) if isinstance(message, dict) else ""
     if not text:
@@ -323,7 +357,7 @@ def llm_reason(error):
 
 
 def llm_ready():
-    """True while the local model service answers /api/tags, cached for 30 s."""
+    """Probe the configured local backend, caching readiness briefly."""
     now = time.monotonic()
     with llm_probe_lock:
         if now - _llm_probe["at"] < LLM_PROBE_TTL:
@@ -346,6 +380,8 @@ def llm_ready():
 
 def warm_model():
     """Load the model before the first visitor arrives. Failures stay silent."""
+    if LOCAL_CPP:  # llama-server loads and warms its model at startup.
+        return
     time.sleep(3.0)
     if not llm_lock.acquire(timeout=20.0):
         return
@@ -541,7 +577,7 @@ class Handler(BaseHTTPRequestHandler):
                                    "asr":"asr" in engines or "final" in engines,"tts":"tts" in engines,
                                    "kb":kb.count(),"db":admin.available(),
                                    "presence":presence_available(),
-                                   "llm":llm_ready(),"flows":len(FLOWS)})
+                                   "llm":llm_ready(),"llm_model":LLM_MODEL,"flows":len(FLOWS)})
         if path == "/presence":
             # Read-only passthrough: the sensor writes atomically, so no lock here.
             return self.send_json(presence_state())
@@ -604,6 +640,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path).path
+        if path == "/tickets/interpret":
+            if not os.environ.get("ADMIN_TOKEN"):
+                return self.reply(503)
+            if self.headers.get_content_type() != "application/json":
+                return self.reply(415)
+            try:
+                return self.send_json(dialogue.interpret(self.read_json(4096) or {},
+                                                         interpret_turn, tickets.CHOICES["故障类型"]))
+            except ValueError:
+                return self.reply(400)
         if path.startswith(("/tickets/", "/admin/api/tickets/")):
             return tickets.handle(self, path, kb.catalog())
         if path in ("/board-mic/start","/board-mic/stop","/board-mic/cancel"):

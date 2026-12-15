@@ -398,3 +398,21 @@ body.doing #map{display:none}
  .case p,.casebar{margin-top:7px}
  .case label{margin-top:8px}
 }
+.turnhead{display:flex;align-items:center;gap:12px;color:var(--deep)}
+.turnhead small{color:#805638;font-variant-numeric:tabular-nums}
+.turnhead #readPrompt{margin-left:auto;min-height:44px;padding:0 10px;color:var(--deep);border-radius:12px;background:#fff}
+.speechTip #next{font-weight:650;line-height:1.5;margin-top:3px;color:#633318}
+.speechTip #heard{margin-top:5px}
+.speechTip[aria-busy=true] #next{color:#8a4a22}
+.case #conversation summary{min-height:30px;line-height:30px;font-size:.85rem}
+#turns{padding:0 0 0 1.5em;margin:0;font-size:.9rem;max-height:165px;overflow:auto}
+#turns li{margin-top:4px}
+.case .asking{color:#b43f09}
+.case .asking input,.case .asking select{border-color:#ed8743;color:#202e45}
+.case #create:disabled{color:#596578;background:#ecf0f4;opacity:1}
+@media(max-height:820px) and (min-width:601px){
+ .case .speechTip{padding:5px 14px}
+ .turnhead #readPrompt{min-height:37px}
+ .case .caution{margin-top:5px}
+ .case #conversation summary{min-height:26px;line-height:26px}
+}

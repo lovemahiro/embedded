@@ -66,6 +66,24 @@ class Tickets(unittest.TestCase):
         with patch.dict(os.environ, ADMIN_TOKEN=""):
             self.assertEqual(self.post("list")[0], 503)
 
+    def test_interpret(self):
+        import server
+        turn = dict(kind="失物招领", text="我在音乐厅捡到帆布袋", missing=["物品", "地点"])
+        before = self.post("list", {}, "test")
+        with patch.object(server, "interpret_turn", return_value=json.dumps(
+                {"物品": "帆布袋", "地点": "图书馆", "状态": "已归还", "登记类型": "认领"})):
+            self.assertEqual(self.post("interpret", turn),
+                             (200, {"mode": "llm", "fields": {"物品": "帆布袋"}}))
+        for reply in ("invalid", None, "[]"):
+            with patch.object(server, "interpret_turn", return_value=reply):
+                self.assertEqual(self.post("interpret", turn)[1]["mode"], "fallback")
+        for field in ("状态", "预约时间", "宿舍位置", "关联招领单"):
+            self.assertEqual(self.post("interpret", dict(turn, missing=[field]))[0], 400)
+        with patch.object(server, "LOCAL_CPP", False), patch.object(server, "llm_chat") as chat:
+            self.assertEqual(self.post("interpret", turn)[1]["mode"], "fallback")
+            chat.assert_not_called()
+        self.assertEqual(self.post("list", {}, "test"), before)
+
     def test_transitions(self):
         data = dict(kind="失物招领", code="3"*20,
                     fields={"登记类型":"寻物","物品":"钱包","地点":"操场","特征说明":"测试特征"})

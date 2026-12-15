@@ -61,18 +61,45 @@ Environment=HALL_MIC_SOURCE=替换为麦克风输入源名称
 
 ## 本地大模型问答
 
-前台提问除了本地规则与 BM25 检索，还可以由**本机局域网内**的本地模型生成一句口语化回答。模型是 qwen3:8b（Q4_K_M，5.2GB，上下文 40960），由 Ollama 提供，跑在演示用的笔记本电脑上；香橙派经反向 SSH 隧道访问 `http://127.0.0.1:11434`，**全程不经过互联网**。
+演示板运行 Qwen3 1.7B，llama.cpp 在板上用 CPU 推理，只监听 127.0.0.1:18086。hall-llm.service 由用户级 systemd 启动并在故障后重启。orange-hall.service 通过 hall-llm.conf 选择这个后端。原有笔记本 Ollama 模式仍可单独选用。两者无需同时运行。
+
+### 在相同的 ARM64 演示板上配置本地推理
+
+将 llama.cpp 的 b6500 源码放到 `~/.local/share/hall-llm/llama.cpp-b6500`。在这个源码目录执行以下命令，目标 CPU 需支持 dotprod 和 FP16。
+
+```sh
+cmake -B build -DGGML_NATIVE=OFF -DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16 -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DCMAKE_CXX_FLAGS_RELEASE="-O1 -DNDEBUG"
+cmake --build build --target llama-server -j3
+```
+
+模型文件来自 Ollama 的 library/qwen3:1.7b 模型层，权重不入库。将该 GGUF 文件放在 `~/.local/share/hall-llm/qwen.gguf`。在项目 orange-hall 目录核对权重并安装服务。
+
+```sh
+echo "3d0b790534fe4b79525fc3692950408dca41171676ed7e21db57af5c65ef6ab6  $HOME/.local/share/hall-llm/qwen.gguf" | sha256sum -c - || exit 1
+mkdir -p ~/.config/systemd/user/orange-hall.service.d
+install -m 644 hall-llm.service ~/.config/systemd/user/
+install -m 644 hall-llm.conf ~/.config/systemd/user/orange-hall.service.d/
+systemctl --user daemon-reload
+systemctl --user enable --now hall-llm
+systemctl --user restart orange-hall
+curl -fsS http://127.0.0.1:18086/health
+curl -fsS http://127.0.0.1:8088/health
+```
+
+模型加载需要几秒。应用健康接口的 llm 表示探测结果，llm_model 表示配置的模型名称。板端模式缓存健康状态 5 秒。若要恢复原有笔记本问答，可移出 hall-llm.conf 后重新加载 systemd 并重启 orange-hall。此时表单只使用前端规则。
+
+### 问答接口与可选的 Ollama 隧道
 
 - 接口：`POST /ask`，请求体 `{"q":"校园卡丢了怎么办","source":"web"}`；`GET /ask?q=...` 用于手工自测，不写统计。返回 `answer`、`sources`、`mode`；成功时另有 `model` 与 `ms`。
 - 检索最多取三个候选。窗口导航返回 `route`，路径由地图绘制。材料问题及标有 `verbatim` 的事项返回 `catalog`，保留原文中的限制条件和证件清单。其余业务只将最相关的一条同窗口事项交给模型。没有命中时不调用模型。
 - 模式：`llm` 表示模型回答成功；`fallback` 表示模型不可用（隧道断、超时、返回空、状态码异常），此时 `answer` 为 `null`、`sources` 照旧返回、HTTP 仍是 **200**，前台继续用检索与本地规则回答；`no-match` 表示检索无命中；`busy` 表示上一条还在生成；`empty` 表示问题为空。
-- 并发：8B 模型并发只会互相拖慢，因此用一把锁串行化，等 70 秒仍拿不到锁就返回 `busy`，不排队堆积。超时是连接 3 秒、读取 60 秒——`urlopen` 只能给一个限制，所以这里用 `http.client` 手动 `connect()` 后调 `sock.settimeout()`。
-- 配置（写进 `systemctl --user edit orange-hall.service` 生成的 drop-in，不进 unit 模板）：`ORANGE_HALL_LLM`（默认 `http://127.0.0.1:11434`）、`ORANGE_HALL_LLM_MODEL`（默认 `qwen3:8b`）、`ORANGE_HALL_LLM_TIMEOUT`（默认 60 秒）。`/health` 只增不改，追加 `llm` 字段：2 秒超时探测一次 `GET /api/tags`，结果缓存 30 秒，避免看板轮询把 Ollama 打满。
-- 启动预热：服务启动 3 秒后发一次 `num_predict:1` 的极短请求，把模型载入显存，第一位访客不必等实测 12.28 秒的冷加载（第二次起约 1.04 秒）。隧道没通时这一步静默失败。
-- `think` 必须为 false：qwen3 打开思考通道时 120 个 token 全进 `message.thinking`，`message.content` 为空，前台就没话可说。生成速度实测约 20 tok/s。
+- 并发：模型并发推理会互相拖慢，因此用一把锁串行化，等 70 秒仍拿不到锁就返回 `busy`，不排队堆积。超时是连接 3 秒、读取 60 秒——`urlopen` 只能给一个限制，所以这里用 `http.client` 手动 `connect()` 后调 `sock.settimeout()`。
+- 笔记本模式的配置（写进 `systemctl --user edit orange-hall.service` 生成的 drop-in，不进 unit 模板）：`ORANGE_HALL_LLM`（默认 `http://127.0.0.1:11434`）、`ORANGE_HALL_LLM_MODEL`（默认 `qwen3:8b`）、`ORANGE_HALL_LLM_TIMEOUT`（默认 60 秒）。`/health` 只增不改，追加 `llm` 字段：2 秒超时探测一次 `GET /api/tags`，结果缓存 30 秒，避免看板轮询把 Ollama 打满。
+- 笔记本模式的启动预热：服务启动 3 秒后发一次 `num_predict:1` 的极短请求，把模型载入显存，第一位访客不必等实测 12.28 秒的冷加载（第二次起约 1.04 秒）。隧道没通时这一步静默失败。
+- 笔记本模式的 `think` 必须为 false：qwen3 打开思考通道时 120 个 token 全进 `message.thinking`，`message.content` 为空，前台就没话可说。生成速度实测约 20 tok/s。
 - 前台对输入的业务问题先用 `/search` 的 preview 模式预览，不计入统计，再通过 `/ask` 记一次。只有模型来源与页面事项一致才更新正文。地图、追问、按钮和不支持的问题保留本地结果。页面等待上限为 30 秒。
 - 自动朗读会等回答就绪。模型回答使用服务端返回的临时 `voice` 键请求 `/voice/<key>`，服务端仅在内存中缓存最多 64 条回答，键在 5 分钟后失效。普通事项与路线仍用预设语音。
-- 隧道在 Windows 侧维护，不在板子上：`C:\Users\77506\orangepi-llm\tunnel.cmd` 由计划任务 `OrangePi-LLM-Tunnel` 启动，维持 `-R 11434:127.0.0.1:11434`。笔记本休眠或 SSH 掉线后隧道会断，此时 `/health` 的 `llm` 变为 false、`/ask` 返回 `fallback`，前台照常可用；隧道恢复后无需重启服务。
+- 笔记本模式的隧道在 Windows 侧维护，不在板子上：`C:\Users\77506\orangepi-llm\tunnel.cmd` 由计划任务 `OrangePi-LLM-Tunnel` 启动，维持 `-R 11434:127.0.0.1:11434`。笔记本休眠或 SSH 掉线后隧道会断，此时 `/health` 的 `llm` 变为 false、`/ask` 返回 `fallback`，前台照常可用；隧道恢复后无需重启服务。
 - 自测：`curl -s -X POST 127.0.0.1:8088/ask -d '{"q":"校园卡丢了怎么办"}' -H 'Content-Type: application/json'` 应得到 `mode:"llm"`；把 `ORANGE_HALL_LLM` 指到 `http://127.0.0.1:9` 重启后应得到 `mode:"fallback"` 且 HTTP 200。
 
 
@@ -146,7 +173,7 @@ systemctl --user enable --now orange-hall.service
 - public/hall.json 包含三个区域、20 个点位、30 条事项。仅由可信开发者维护，纯文本字段不填 HTML。修改后重启服务并刷新网页。
 - public/guide.js 负责本地词组匹配和基于固定过道的路线，public/map.js 绘制俯视图。服务为预设起点，无实时定位。窗口编号、条目顺序与首页推荐、追问规则及朗读对应，调整编号或增加点位时一同更新 public/app.js、public/guide.js、public/map.js 和 speech.py。
 - kb.py 是零依赖的 BM25 检索（k1=1.5、b=0.75），admin.py 负责 SQLite 统计与知识库改写，两者都只用 Python 标准库。检索在查询侧先剔除「什么／哪里／怎么办」这类疑问词，整句原样命中与窗口编号命中另有加权，避免小语料把疑问句当成主题。server.py 新增 `/catalog`、`/search`、`/ask`、`/admin/api/stats`、`/admin/api/kb` 与 `DELETE /admin/api/kb/<id>`；/health 追加 kb 索引条数、db 状态、presence 与 llm。
-- public/llm.js 是唯一与本地模型相关的前端文件，只做增强：模型不可用时它一行代码也不生效。它只依赖标准 Fetch 与 AbortController，不引入任何第三方脚本。
+- public/llm.js 增强咨询回答，public/dialogue.js 负责表单追问、播报和模型字段建议。
 - public/admin.html、admin.css、admin.js 是运营看板，复用 public/style.css 的配色变量。后台不做用户体系，口令只在设置了 ADMIN_TOKEN 时校验。
 - public/voice.js 负责按需录音、转换采样率及回放。server.py 提供静态文件与限定范围的语音接口，speech.py 管理推理。无匹配时引导人工咨询。可识别部分追问，无法自由回答任意问题。
 - 实测覆盖五种浏览器尺寸、全部窗口点选、检索、追问、未知问题、模拟录音及朗读请求。真人普通话准确率、现场播放品质、性能指标和长时间稳定性仍需单独验收。
@@ -172,8 +199,15 @@ systemctl --user enable --now orange-hall.service
 
 使用私有 HTTPS 入口或本机首页。必须设置 ADMIN_TOKEN 才能启用工单。数据库沿用 ORANGE_HALL_DB，应用启动时自动建表。只使用虚构资料，无校方业务接口。不要把后台或工单接口加入公网访客服务。
 
-1. 点麦克风说「三号楼五零二室空调不制冷，帮我报修」「我在图书馆捡到一把蓝色雨伞」「预约明天上午十点去校园卡窗口补办」。也可以先点业务入口，再分次说。语音识别沿用现有模型，浏览器按本地规则提取字段。核对缺失或有误的内容，点确认提交。
+1. 点麦克风说「三号楼五零二室空调不制冷，帮我报修」「我在图书馆捡到一把蓝色雨伞」「预约明天上午十点去校园卡窗口补办」。也可以先点业务入口，再分次说。语音识别沿用现有模型，浏览器优先解析常用表达，疑难字段通过板端模型提取。核对缺失或有误的内容，点确认提交。
 2. 保存查询码。系统只存其摘要和申请资料、办理记录。持码可查详情及在可取消状态撤销申请，勿分享。点结束办理清屏。演示数据会持续保存在板上。
 3. 工作人员在 admin.html 进入“业务办理”，刷新工单，展开详情并填写处理意见。受理后可办结或驳回。后台沿用同一管理口令，结束后关闭后台标签页。
 4. 招领单受理后展示物品和地点。访客在“失物招领”展开招领公告，搜索后提交特征申请认领。工作人员核实后在认领单上办结，同时关闭原招领单。寻物单由工作人员核对后单独办结。
 5. 预约暂用北京时间今天起七天内的工作日，每窗口每天 9、10、11、14、15、16 点各一个名额，提交即占位，取消或驳回释放。此规则不代表学校实际开放时间。
+
+### 多轮语音和文字填表
+
+- 用语音进入业务时会自动朗读下一问，可点顶部声音按钮关闭。每次回答都要重新点一下麦克风，也可直接打字或编辑表单。点“本次对话”可看最近 16 条消息。结束办理、退出表单或空闲重置后丢弃草稿和本页对话。
+- 可以先说“三号楼”再说“五零二室”，或先说“明天上午”再说“十点”。可用“改成五零三室”“改到下午三点”“办理事项改成余额转移”纠错。预约以服务端下发的可用时段为准。
+- 下一问由表单状态和预设问题决定。语音只读问题和核对提醒。需要理解自由表达时，浏览器将当前一句、待补字段和有限的业务上下文发送给板上 POST /tickets/interpret。此接口不写咨询或工单表。模型只建议缺失项，文本必须能在本轮输入中找到，故障类型须在选项范围内。时间、窗口、房号、认领关联和提交均由业务逻辑控制。
+- 模型繁忙、未就绪、超时或返回不可用时，保留已填信息并继续本地追问。可直接手动填表。说“确认提交”不会提交，只有点按钮才提交。

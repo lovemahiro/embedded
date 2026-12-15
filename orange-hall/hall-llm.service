@@ -1,0 +1,13 @@
+[Unit]
+Description=Orange Hall local Qwen3 (llama.cpp)
+
+[Service]
+WorkingDirectory=%h/.local/share/hall-llm
+ExecStart=%h/.local/share/hall-llm/llama.cpp-b6500/build/bin/llama-server -m qwen.gguf --alias qwen3:1.7b --host 127.0.0.1 --port 18086 -t 3 -c 2048 -np 1 --no-webui --no-slots --jinja --chat-template-kwargs '{"enable_thinking":false}' --log-disable
+Restart=on-failure
+RestartSec=8
+NoNewPrivileges=true
+UMask=0077
+
+[Install]
+WantedBy=default.target
