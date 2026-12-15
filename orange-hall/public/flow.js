@@ -6,6 +6,7 @@
  * Nothing but the step number is ever stored on the device.
  */
 import {icon} from './icons.js'
+import {stopSpeech, cancelMic} from './voice.js'
 
 const STORE = 'hall-flow-'      // + flow id; the stored value is a step number
 const FLOW_FILE = 'flows.json'
@@ -189,12 +190,21 @@ function paint() {
 </div>`
 }
 
+/** Silence dictation and playback before the flow takes over the screen. */
+function hush() {
+  try {
+    stopSpeech()
+    cancelMic()
+  } catch { /* a silent voice layer must never block the flow */ }
+}
+
 async function open(id) {
   if (flow || loading) return
   loading = true
   const body = await fetchFlow(id)
   loading = false
   if (!body) return    // no document: the desk stays exactly as it was
+  hush()
   flow = body
   saved = {html: content.innerHTML, top: content.scrollTop, composer: composer.hidden}
   document.body?.classList.add('flow-open')

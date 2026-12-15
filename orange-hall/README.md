@@ -137,6 +137,7 @@ systemctl --user restart orange-hall.service
 
 - 六步：先挂失、暂停消费（校园网／武理微校园／圈存机，24 小时语音 027-87651807）→ 备齐本人有效身份证件 → 到 B01 校园卡窗口（对应卡务点或立德楼 1 楼学生事务大厅自助机）核验身份、申请补卡 → 缴纳工本费（学校公开指南为 15 元，以卡务点现场公示为准）→ 领取新卡 → 领卡后修改初始密码并激活充值。内容由 `hall.json` 的 Q07 与 Q21 展开，并按网络信息中心等公开指南更新。
 - 进度只存步号：`localStorage` 的 `hall-flow-card-replace` 里只有一个数字，重新进入会回到上次那一步并给出「从头开始」；**不存任何个人信息**。退出或点「完成」时删除该键。
+- 进入流程时会停止正在进行的语音听写与朗读（`voice.js` 的 `cancelMic()` 与 `stopSpeech()`），避免麦克风与播报在流程视图里继续占用；语音层异常不影响流程入口。
 - 第 3 步有「在地图上查看路线」。它调用 `app.js` 末尾暴露的 `window.hallMap.setRoute('B01')` 画路线，窄屏再 `openMap(true)` 放大；不走点窗口那条路，因此不会改变对话状态。脚本顺序异常导致 `window.hallMap` 不存在时，按钮静默降级，不抛异常。
 - 接口：`GET /flow` 返回 `{flows:[{id,title,summary,step_count}]}`；`GET /flow/<id>` 返回完整流程（含 `steps`，不存在则 404）；`POST /flow/<id>/event` 请求体 `{"step":3,"action":"enter|advance|back|finish|exit"}`，合法返回 `{"ok":true}`，步号或动作非法返回 400。服务启动时校验 `public/flows.json`：缺 `flows`、`id` 重复、`steps` 为空都视为「无流程」，只打印一行诊断，其余功能照常。`/health` 追加 `flows` 字段。
 - 看板：「统计图表」之下新增「办事流程」区块，显示每个流程的进入、完成、完成率与逐步骤到达条形图（canvas 手绘，无外部依赖、无内联脚本）。新表 `flow_events` 只存 `flow_id`、`step`、`action` 与时间戳，不含 IP、UA 或设备标识。逐步骤到达数为到达第 n 步的次数：`enter@n + advance@n + back@n`（`advance`/`back` 都是移动后上报，所以事件步号就是到达的步号）；`exit`/`finish` 是离开该步，不计入。没有会话 ID，同一个人走两遍、或来回翻步都会重复计数，仍是近似口径。
