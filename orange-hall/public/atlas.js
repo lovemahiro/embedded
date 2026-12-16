@@ -38,7 +38,7 @@ export function campusPlan(key){
  ${points.filter(p=>p.area===key).map(marker).join('')}
  </svg>`
 }
-export function drawRoute(route,from,to){
+export function drawRoute(route,from,to,labels={start:'起',end:'终'}){
  const layer=document.querySelector('#walk-route')
  document.querySelectorAll('.poi').forEach(node=>node.removeAttribute('data-origin'))
  if(from){
@@ -54,12 +54,12 @@ export function drawRoute(route,from,to){
   <path class="walk-line" d="${route.pathD}"/>
   <g class="walk-badge walk-start" transform="translate(${from.x} ${from.y})">
    <circle r="13" fill="#147762" stroke="#fff" stroke-width="3"/>
-   <text y="5" font-size="13" font-weight="700" fill="#fff">起</text>
+   <text y="5" font-size="13" font-weight="700" fill="#fff">${labels.start}</text>
   </g>
   <g class="walk-badge walk-end" transform="translate(${to.x} ${to.y})">
    <circle class="walk-pulse" r="15" fill="none" stroke="#f96721" stroke-width="3"/>
    <circle r="13" fill="#e24e13" stroke="#fff" stroke-width="3"/>
-   <text y="5" font-size="13" font-weight="700" fill="#fff">终</text>
+   <text y="5" font-size="13" font-weight="700" fill="#fff">${labels.end}</text>
   </g>`
 }
 export function highlight(key){

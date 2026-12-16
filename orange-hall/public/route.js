@@ -1,11 +1,52 @@
 // Road-snapped campus walking route finder built directly from offline OSM paths.
 import layers from './campus-data.js'
 
-// Metric scale factors from build_campus.py (SVG px per meter).
+// Metric scale factors and projection origins from build_campus.py.
+const PROJ = {
+  jh: {cx: 900, cy: 649, scale: 0.76},
+  mf: {cx: 1745, cy: 25, scale: 0.45},
+  nh: {cx: -10, cy: 1210, scale: 0.395},
+}
 const SCALE = {jh: 0.76, mf: 0.45, nh: 0.395}
 const WALK_MPM = 75 // ~4.5 km/h comfortable campus walking speed
+const BIKE_MPM = 220 // ~13 km/h campus cycling speed
 const CELL = 12     // snap radius in SVG pixels to bridge minor OSM road gaps
 const STEP = 18     // subdivide long road segments so POIs snap cleanly mid-block
+
+// Approximate campus exit/entry portals for cross-campus 3-stage navigation.
+const PORTALS = {
+  jh_nh: {area: 'jh', key: '_jh_south', name: '鉴湖雄楚大道侧出口', x: 440, y: 520},
+  jh_mf: {area: 'jh', key: '_jh_ne', name: '鉴湖工大路北侧出口', x: 625, y: 190},
+  nh_out: {area: 'nh', key: 'north', name: '南湖北门', x: 611, y: 143},
+  mf_out: {area: 'mf', key: '_mf_sw', name: '马房山珞狮路入口', x: 330, y: 410},
+}
+
+const BRIDGES = {
+  'jh>nh': {
+    from: PORTALS.jh_nh, to: PORTALS.nh_out, meters: 550,
+    hint: '出鉴湖南侧跨雄楚大道前往南湖北门（校门与过街通行以现场公示为准）。'
+  },
+  'nh>jh': {
+    from: PORTALS.nh_out, to: PORTALS.jh_nh, meters: 550,
+    hint: '出南湖北门跨雄楚大道进入鉴湖（南湖北院，通行以现场公示为准）。'
+  },
+  'jh>mf': {
+    from: PORTALS.jh_mf, to: PORTALS.mf_out, meters: 650,
+    hint: '沿工大路北行转珞狮路前往马房山校区，步行或骑行均可。'
+  },
+  'mf>jh': {
+    from: PORTALS.mf_out, to: PORTALS.jh_mf, meters: 650,
+    hint: '沿珞狮路南行转工大路前往鉴湖（南湖北院），步行或骑行均可。'
+  },
+  'nh>mf': {
+    from: PORTALS.nh_out, to: PORTALS.mf_out, meters: 1450,
+    hint: '出南湖北门沿雄楚大道转珞狮路前往马房山校区，建议骑行或乘公交。'
+  },
+  'mf>nh': {
+    from: PORTALS.mf_out, to: PORTALS.nh_out, meters: 1450,
+    hint: '出马房山沿珞狮路南行转雄楚大道前往南湖北门，建议骑行或乘公交。'
+  },
+}
 
 const cache = new Map()
 
@@ -199,4 +240,90 @@ export function findRoute(area, from, to) {
   const minutes = Math.max(1, Math.round(meters / WALK_MPM))
   const pathD = 'M' + pts.map(([x, y]) => `${x},${y}`).join('L')
   return {same: false, meters, minutes, points: pts, pathD}
+}
+
+export function planNavigation(from, to) {
+  if (!from || !to) return null
+  if (from.area === to.area) {
+    const leg = findRoute(from.area, from, to)
+    if (!leg) return null
+    return {
+      cross: false,
+      same: leg.same,
+      from,
+      to,
+      leg,
+      meters: leg.meters,
+      walkMin: leg.minutes,
+      bikeMin: leg.same ? 0 : Math.max(1, Math.round(leg.meters / BIKE_MPM)),
+    }
+  }
+  const bridge = BRIDGES[`${from.area}>${to.area}`]
+  if (!bridge) return null
+  const departLeg = findRoute(from.area, from, bridge.from)
+  const arriveLeg = findRoute(to.area, bridge.to, to)
+  const departMeters = departLeg?.meters || 0
+  const arriveMeters = arriveLeg?.meters || 0
+  const meters = departMeters + bridge.meters + arriveMeters
+  return {
+    cross: true,
+    same: false,
+    from,
+    to,
+    depart: {area: from.area, from, to: bridge.from, leg: departLeg, meters: departMeters},
+    bridge: {
+      meters: bridge.meters,
+      walkMin: Math.max(1, Math.round(bridge.meters / WALK_MPM)),
+      bikeMin: Math.max(1, Math.round(bridge.meters / BIKE_MPM)),
+      hint: bridge.hint,
+    },
+    arrive: {area: to.area, from: bridge.to, to, leg: arriveLeg, meters: arriveMeters},
+    meters,
+    walkMin: Math.max(1, Math.round(meters / WALK_MPM)),
+    bikeMin: Math.max(1, Math.round(meters / BIKE_MPM)),
+  }
+}
+
+function wgs84ToGcj02(lon, lat) {
+  const a = 6378245.0, ee = 0.00669342162296594323
+  const x = lon - 105.0, y = lat - 35.0
+  let dLat = -100 + 2 * x + 3 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x))
+  dLat += ((20 * Math.sin(6 * x * Math.PI) + 20 * Math.sin(2 * x * Math.PI)) * 2) / 3
+  dLat += ((20 * Math.sin(y * Math.PI) + 40 * Math.sin((y / 3) * Math.PI)) * 2) / 3
+  dLat += ((160 * Math.sin((y / 12) * Math.PI) + 320 * Math.sin((y * Math.PI) / 30)) * 2) / 3
+  let dLon = 300 + x + 2 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * Math.sqrt(Math.abs(x))
+  dLon += ((20 * Math.sin(6 * x * Math.PI) + 20 * Math.sin(2 * x * Math.PI)) * 2) / 3
+  dLon += ((20 * Math.sin(x * Math.PI) + 40 * Math.sin((x / 3) * Math.PI)) * 2) / 3
+  dLon += ((150 * Math.sin((x / 12) * Math.PI) + 300 * Math.sin((x / 30) * Math.PI)) * 2) / 3
+  const radLat = (lat / 180) * Math.PI
+  let magic = Math.sin(radLat)
+  magic = 1 - ee * magic * magic
+  const sqrtMagic = Math.sqrt(magic)
+  dLat = (dLat * 180) / (((a * (1 - ee)) / (magic * sqrtMagic)) * Math.PI)
+  dLon = (dLon * 180) / ((a / sqrtMagic) * Math.cos(radLat) * Math.PI)
+  return [+(lon + dLon).toFixed(6), +(lat + dLat).toFixed(6)]
+}
+
+export function pointGcj02(p) {
+  const proj = PROJ[p?.area]
+  if (!proj) return null
+  const xm = proj.cx + (p.x - 400) / proj.scale
+  const ym = proj.cy + (p.y - 310) / proj.scale
+  return wgs84ToGcj02(114.328 + xm / 96000, 30.522 - ym / 111000)
+}
+
+export function amapNavUrl(from, to, campuses) {
+  if (!to) return campuses[from?.area || 'jh']?.url || 'https://ditu.amap.com/'
+  const tc = campuses[to.area]?.name || ''
+  const toName = '武汉理工大学' + tc + '校区' + to.name
+  if (!from || from.key === to.key) {
+    return 'https://uri.amap.com/search?city=wuhan&keyword=' + encodeURIComponent(toName) + '&callnative=0'
+  }
+  const fll = pointGcj02(from)
+  const tll = pointGcj02(to)
+  if (!fll || !tll) {
+    return 'https://uri.amap.com/search?city=wuhan&keyword=' + encodeURIComponent(toName) + '&callnative=0'
+  }
+  const mode = from.area !== to.area ? 'ride' : 'walk'
+  return `https://uri.amap.com/navigation?from=${fll[0]},${fll[1]},${encodeURIComponent(from.name)}&to=${tll[0]},${tll[1]},${encodeURIComponent(to.name)}&mode=${mode}&coordinate=gaode&callnative=0`
 }

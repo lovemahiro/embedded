@@ -15,6 +15,7 @@ from threading import Lock, Thread
 import time
 from urllib.parse import parse_qs, unquote, urlsplit
 import admin
+import embed
 import kb
 import speech
 import asr_plus
@@ -48,6 +49,10 @@ try:
 except Exception as ex:
     print("database", type(ex).__name__, "unavailable", flush=True)
 kb.build(DATA)
+try:
+    kb.load_offices(json.loads(FILES["/offices.json"][1].decode("utf-8")))
+except Exception as ex:
+    print("offices", type(ex).__name__, "unavailable", flush=True)
 try:
     kb.apply_overrides(admin.load_overrides())
 except Exception as ex:
@@ -158,6 +163,17 @@ def setup():
             engines[name] = factory()
         except Exception as ex:
             print(name, type(ex).__name__, "unavailable", flush=True)
+    setup_embed()
+
+
+def setup_embed():
+    try:
+        name = embed.INDEX.setup()
+        if name:
+            embed.INDEX.build(kb.corpus_for_embeddings())
+            print("embed ready", name, flush=True)
+    except Exception as ex:
+        print("embed", type(ex).__name__, "unavailable", flush=True)
 
 
 @lru_cache(maxsize=12)
@@ -220,14 +236,19 @@ def share_url(server_addr):
     return f"http://{host}:{port}" if host and not host.startswith("127.") else ""
 
 
-# --- Local language model ---------------------------------------------------
-# Keep the existing Ollama tunnel as a selectable backend. Draft extraction
-# is confined to the explicitly configured board-local llama.cpp service.
-LOCAL_CPP = os.getenv("ORANGE_HALL_LLM_BACKEND") == "llama.cpp"
+# --- Local / OpenAI-compatible language model --------------------------------
+# Supports Ollama (default, e.g. PC Qwen3-8B tunnel), board-local llama.cpp
+# (Qwen3-1.7B), or optional OpenAI-compatible API (ORANGE_HALL_LLM_BACKEND=openai).
+LLM_BACKEND = os.getenv("ORANGE_HALL_LLM_BACKEND", "ollama").strip().lower()
+LOCAL_CPP = LLM_BACKEND == "llama.cpp"
+OPENAI_API = LLM_BACKEND == "openai"
 LLM_URL = os.environ.get("ORANGE_HALL_LLM", "http://127.0.0.1:11434").rstrip("/")
 LLM_MODEL = os.environ.get("ORANGE_HALL_LLM_MODEL", "qwen3:8b")
-LLM_CHAT_PATH = "/v1/chat/completions" if LOCAL_CPP else "/api/chat"
-LLM_TAGS_PATH = "/health" if LOCAL_CPP else "/api/tags"
+LLM_API_KEY = os.environ.get("ORANGE_HALL_LLM_API_KEY", "").strip()
+LLM_FALLBACK_URL = os.environ.get("ORANGE_HALL_LLM_FALLBACK", "").strip().rstrip("/")
+LLM_FALLBACK_MODEL = os.environ.get("ORANGE_HALL_LLM_FALLBACK_MODEL", "qwen.gguf")
+LLM_CHAT_PATH = "/v1/chat/completions" if (LOCAL_CPP or OPENAI_API) else "/api/chat"
+LLM_TAGS_PATH = "/health" if LOCAL_CPP else ("/v1/models" if OPENAI_API else "/api/tags")
 LLM_CONNECT_TIMEOUT = 3.0   # a missing tunnel is known in milliseconds
 try:
     LLM_TIMEOUT = float(os.environ.get("ORANGE_HALL_LLM_TIMEOUT", "60"))
@@ -236,13 +257,20 @@ except ValueError:
 LLM_PROBE_TIMEOUT = 2.0     # /health must stay fast, so the probe is short
 LLM_PROBE_TTL = 5.0 if LOCAL_CPP else 30.0
 LLM_LOCK_WAIT = 0.4         # keep interactive requests behind at most a short wait
-LLM_MAX_TOKENS = 140        # about 60 Chinese characters, measured on device
-LLM_ANSWER_LIMIT = 160      # hard stop: a runaway reply cannot fill the desk
-# Grounded, spoken, undecorated: the reply is shown in the chat bubble and can
-# be read aloud, so lists and markdown notation would read like a form.
-LLM_SYSTEM = ("你是武理校园助手小橙。只根据给出的资料回答，资料里没有的内容就回答"
-              "“这个我不太清楚，可以到服务台问问”。回答不超过 60 字，口语化，"
-              "不要分点，不要用 1234，不要 markdown，不要重复问题。")
+LLM_MAX_TOKENS = 280        # supports concise multi-office summaries (~150-220 chars)
+LLM_ANSWER_LIMIT = 360      # hard stop: a runaway reply cannot fill the desk
+LLM_SYSTEM = ("你是武汉理工大学校园智能前台助手小橙。请严格根据给出的多条本地校园资料作答，"
+              "可综合多条资料列出具体楼栋、楼层房号、负责业务、所需材料与公开电话。"
+              "资料里没有的事实严禁编造；回答控制在 180 字以内，清晰自然，不要使用 markdown 符号。")
+LLM_SOFT_SYSTEM = ("你是武汉理工大学校园前台助手小橙。当前本地知识库未收录该问题的具体细则。"
+                   "你必须先明确说明“本地资料暂未收录具体细则”，然后结合高校常规分工给出 1 至 2 条"
+                   "务实的排查或联系建议（例如联系学院辅导员、学院教学办或立德楼学生事务大厅）。"
+                   "严禁编造任何电话号码、房间号、网址或收费标准；不超过 110 字，不用 markdown。")
+CAMPUS_TOPIC = re.compile(
+    r"武理|理工|校园|学校|学院|教务|选课|学分|挂科|补考|缓考|重修|论文|答辩|查重|毕设|毕业|保研|考研|"
+    r"导师|实验|实验室|门禁|社团|竞赛|大创|奖学金|助学金|评优|综测|体测|四六级|军训|宿舍|寝室|宿管|"
+    r"澡堂|快递|打印|证明|盖章|户口|医保|校医院|图书馆|食堂|立德楼|鉴主|鉴湖|马房山|南湖|余家头|办事处|窗口|部门"
+)
 
 llm_lock = Lock()               # one 8B generation at a time
 llm_probe_lock = Lock()
@@ -262,50 +290,49 @@ def elapsed_ms(started):
     return int(round((time.monotonic() - started) * 1000))
 
 
-def llm_endpoint(path):
-    """Split ORANGE_HALL_LLM into host, port and a full request path."""
-    parts = urlsplit(LLM_URL)
-    return parts.hostname or "127.0.0.1", parts.port or 80, (parts.path or "").rstrip("/") + path
+def llm_endpoint(path, base_url=None):
+    """Split base URL into scheme, host, port and a full request path."""
+    parts = urlsplit(base_url or LLM_URL)
+    scheme = (parts.scheme or "http").lower()
+    default_port = 443 if scheme == "https" else 80
+    return scheme, parts.hostname or "127.0.0.1", parts.port or default_port, (parts.path or "").rstrip("/") + path
 
 
-def llm_prompt(question, results):
-    """Keep similar but unrelated procedures and alias lists out of the prompt."""
-    faq = results[0]
-    place = faq["place"]
-    catalog = {e["id"]: e["fields"] for e in kb.items()}
-    fields = catalog.get(faq["id"], {})
-    office = catalog.get(place, {}).get("name", "")
-    return (f"事项：{faq['title']}，服务类别：{office}。"
+def llm_prompt(question, results, contexts=None):
+    """Build multi-document grounded prompt from primary result and related offices."""
+    blocks = []
+    if contexts:
+        for idx, ctx in enumerate(contexts[:6], 1):
+            blocks.append(f"[{idx}] {ctx['summary']}")
+    elif results:
+        faq = results[0]
+        place = faq["place"]
+        catalog = {e["id"]: e["fields"] for e in kb.items()}
+        fields = catalog.get(faq["id"], {})
+        office = catalog.get(place, {}).get("name", "")
+        blocks.append(
+            f"[1] 事项：{faq['title']}，服务类别：{office}。"
             f"办理说明：{fields.get('answer','')} 材料：{fields.get('needs','')}。"
-            "保留办理平台、实际地点和关键步骤。不要编造窗口编号或路线。只在问材料时列出所需证件。"
-            f"问题：{question}")
+        )
+    joined = "\n".join(blocks)
+    return (f"参考资料：\n{joined}\n"
+            "要求：结合以上资料准确回答，保留平台网址、楼栋楼层和关键步骤，不要编造未提及的电话或房号。"
+            f"\n问题：{question}")
 
 
-def llm_chat(messages, num_predict=LLM_MAX_TOKENS, *, structured=False):
-    """POST one non-streaming chat request and return the decoded reply.
-
-    ``think`` must stay false. With thinking enabled qwen3 spends the entire
-    token budget in ``message.thinking`` and ``message.content`` comes back
-    empty, which measured 120 tokens of nothing at a service desk. Connect and
-    read use different timeouts: ``urlopen`` would apply one limit to both.
-    """
-    host, port, path = llm_endpoint(LLM_CHAT_PATH)
-    payload = {"model": LLM_MODEL, "stream": False, "messages": messages}
-    if LOCAL_CPP:
-        payload.update(temperature=0, max_tokens=int(num_predict))
-        if structured:
-            payload["response_format"] = {"type": "json_object"}
-    else:
-        payload.update(think=False, keep_alive="30m",
-                       options={"temperature": 0.0, "num_predict": int(num_predict)})
+def _http_post_json(base_url, path, payload, timeout, api_key=""):
+    scheme, host, port, full_path = llm_endpoint(path, base_url)
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    connection = http.client.HTTPConnection(host, port, timeout=LLM_CONNECT_TIMEOUT)
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = "Bearer " + api_key
+    conn_cls = http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
+    connection = conn_cls(host, port, timeout=LLM_CONNECT_TIMEOUT)
     try:
         connection.connect()
         if connection.sock is not None:
-            connection.sock.settimeout(min(LLM_TIMEOUT, 14 if structured else 25))
-        connection.request("POST", path, body=body,
-                           headers={"Content-Type": "application/json"})
+            connection.sock.settimeout(timeout)
+        connection.request("POST", full_path, body=body, headers=headers)
         response = connection.getresponse()
         raw = response.read(1 << 20)
         status = response.status
@@ -316,7 +343,32 @@ def llm_chat(messages, num_predict=LLM_MAX_TOKENS, *, structured=False):
     value = json.loads(raw.decode("utf-8"))
     if not isinstance(value, dict):
         raise ValueError("model reply is not an object")
-    if LOCAL_CPP:
+    return value
+
+
+def llm_chat(messages, num_predict=LLM_MAX_TOKENS, *, structured=False):
+    """POST one non-streaming chat request (Ollama, llama.cpp, or OpenAI API)."""
+    payload = {"model": LLM_MODEL, "stream": False, "messages": messages}
+    openai_style = LOCAL_CPP or OPENAI_API
+    if openai_style:
+        payload.update(temperature=0, max_tokens=int(num_predict))
+        if structured:
+            payload["response_format"] = {"type": "json_object"}
+    else:
+        payload.update(think=False, keep_alive="30m",
+                       options={"temperature": 0.0, "num_predict": int(num_predict)})
+    read_timeout = min(LLM_TIMEOUT, 14 if structured else 28)
+    try:
+        value = _http_post_json(LLM_URL, LLM_CHAT_PATH, payload, read_timeout,
+                                LLM_API_KEY if OPENAI_API else "")
+    except Exception:
+        if not LLM_FALLBACK_URL or structured:
+            raise
+        fb_payload = {"model": LLM_FALLBACK_MODEL, "stream": False, "messages": messages,
+                      "temperature": 0, "max_tokens": min(180, int(num_predict))}
+        value = _http_post_json(LLM_FALLBACK_URL, "/v1/chat/completions", fb_payload, min(LLM_TIMEOUT, 25))
+        openai_style = True
+    if openai_style:
         choice = value["choices"][0]
         if not isinstance(choice, dict):
             raise ValueError("invalid completion")
@@ -329,7 +381,7 @@ def llm_chat(messages, num_predict=LLM_MAX_TOKENS, *, structured=False):
 
 
 def interpret_turn(prompt):
-    if not LOCAL_CPP or llm_endpoint(LLM_CHAT_PATH)[0] != "127.0.0.1":
+    if not LOCAL_CPP or llm_endpoint(LLM_CHAT_PATH)[1] != "127.0.0.1":
         return None
     if not llm_lock.acquire(False):
         return None
@@ -343,28 +395,63 @@ def interpret_turn(prompt):
         llm_lock.release()
 
 
-def llm_answer(question, results):
-    """One grounded answer for the question. Raises on every failure."""
-    prompt = llm_prompt(question, results)
-    if LOCAL_CPP:
-        # Keep the board prompt compact while retaining the service and its location.
-        prompt = "仅据以下办事指南简述，60字以内，不添加猜测。"+prompt
-        reply = llm_chat([{"role": "user", "content": prompt}])
-    else:
-        reply = llm_chat([{"role": "system", "content": LLM_SYSTEM},
-                          {"role": "user", "content": prompt}])
+def _history_messages(history):
+    msgs = []
+    if not isinstance(history, list):
+        return msgs
+    for turn in history[-3:]:
+        if not isinstance(turn, dict):
+            continue
+        q = " ".join(str(turn.get("q") or "").split())[:120]
+        a = " ".join(str(turn.get("a") or "").split())[:220]
+        if q:
+            msgs.append({"role": "user", "content": q})
+        if a:
+            msgs.append({"role": "assistant", "content": a})
+    return msgs
+
+
+def _clean_reply(reply):
     message = reply.get("message")
     text = " ".join(str(message.get("content") or "").split()) if isinstance(message, dict) else ""
     if not text:
         raise LlmEmpty("model reply has no content")
     if len(text) > LLM_ANSWER_LIMIT or "<think" in text.lower() or "</think>" in text.lower():
         raise LlmEmpty("invalid summary")
-    # Numeric details and web addresses must be traceable to the guide, not the question.
-    source = next(e["fields"] for e in kb.items() if e["id"] == results[0]["id"])
-    guide = " ".join(str(source.get(k, "")) for k in ("title", "answer", "needs"))
+    return text
+
+
+def llm_answer(question, results, contexts=None, history=None):
+    """One grounded answer over single or multi-document contexts."""
+    prompt = llm_prompt(question, results, contexts)
+    hist = _history_messages(history)
+    if LOCAL_CPP:
+        prompt = "仅据以下校园资料简述，120字以内，不添加猜测。\n" + prompt
+        reply = llm_chat(hist + [{"role": "user", "content": prompt}])
+    else:
+        reply = llm_chat([{"role": "system", "content": LLM_SYSTEM}] + hist + [{"role": "user", "content": prompt}])
+    text = _clean_reply(reply)
+    # Numeric details and web addresses must be traceable to the provided guide/office contexts.
+    if contexts:
+        guide = " ".join(ctx["summary"] for ctx in contexts)
+    else:
+        source = next(e["fields"] for e in kb.items() if e["id"] == results[0]["id"])
+        guide = " ".join(str(source.get(k, "")) for k in ("title", "answer", "needs"))
     for token in re.findall(r"[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+|\d+(?:[-:]\d+)*", text):
         if token not in guide:
             raise LlmEmpty("unverified detail")
+    return text
+
+
+def llm_soft_guide(question, history=None):
+    """Helpful campus guidance when a campus-related question isn't in local KB."""
+    hist = _history_messages(history)
+    messages = [{"role": "system", "content": LLM_SOFT_SYSTEM}] + hist + [{"role": "user", "content": question}]
+    reply = llm_chat(messages, num_predict=180)
+    text = _clean_reply(reply)
+    # Never allow fabricated phone numbers, URLs, room numbers, or fees in soft guidance.
+    if re.search(r"027-\d+|\d{7,}|https?://|[a-z]+\.whut\.edu\.cn|\d+元", text):
+        raise LlmEmpty("unverified detail in soft guide")
     return text
 
 
@@ -384,22 +471,36 @@ def llm_reason(error):
 
 
 def llm_ready():
-    """Probe the configured local backend, caching readiness briefly."""
+    """Probe the configured backend, caching readiness briefly."""
     now = time.monotonic()
     with llm_probe_lock:
         if now - _llm_probe["at"] < LLM_PROBE_TTL:
             return _llm_probe["ok"]
-    host, port, path = llm_endpoint(LLM_TAGS_PATH)
+    scheme, host, port, path = llm_endpoint(LLM_TAGS_PATH)
     ok, connection = False, None
     try:
-        connection = http.client.HTTPConnection(host, port, timeout=LLM_PROBE_TIMEOUT)
-        connection.request("GET", path)
+        conn_cls = http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
+        connection = conn_cls(host, port, timeout=LLM_PROBE_TIMEOUT)
+        headers = {"Authorization": "Bearer " + LLM_API_KEY} if (OPENAI_API and LLM_API_KEY) else {}
+        connection.request("GET", path, headers=headers)
         ok = connection.getresponse().status == 200
     except Exception:
-        ok = False    # a dead tunnel is an answer, not a failure
+        ok = False
     finally:
         if connection is not None:
             connection.close()
+    if not ok and LLM_FALLBACK_URL:
+        try:
+            scheme, host, port, path = llm_endpoint("/health", LLM_FALLBACK_URL)
+            conn_cls = http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
+            connection = conn_cls(host, port, timeout=LLM_PROBE_TIMEOUT)
+            connection.request("GET", path)
+            ok = connection.getresponse().status == 200
+        except Exception:
+            ok = False
+        finally:
+            if connection is not None:
+                connection.close()
     with llm_probe_lock:
         _llm_probe.update(ok=ok, at=now)
     return ok
@@ -495,18 +596,17 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             pass
 
-    def ask(self, query, log=False):
-        """Answer one question from the retrieved entries, with a way back.
+    def _office_fallback_text(self, contexts):
+        offices = [c for c in contexts if c["type"] == "office"]
+        if len(offices) == 1:
+            return offices[0]["summary"] + "。"
+        if offices:
+            lines = [f"{i}. {c['summary']}" for i, c in enumerate(offices[:5], 1)]
+            return "为您查到以下校内办事处信息：" + " ".join(lines) + "（具体以现场楼层索引牌为准）。"
+        return contexts[0]["summary"]
 
-        Retrieval is the floor: without a hit the model is never called, since
-        a fifty entry catalog cannot ground an unrelated question and an
-        invented answer at a service desk is worse than none. Every other
-        outcome - empty question, busy lock, dead tunnel, slow model, empty
-        reply - returns the same degraded shape with HTTP 200, so the front
-        desk keeps working exactly as it does without a model. ``source`` in
-        the request body is accepted for future use; rows are always labelled
-        ``llm`` so the board can tell model traffic apart.
-        """
+    def ask(self, query, log=False, history=None):
+        """Answer one question using Catalog + Hybrid Office/Vector RAG + Soft Campus Guide."""
         text = " ".join(str(query or "").split())[:200]
         if not text:
             return self.send_json({"answer":None, "sources":[], "mode":"empty"})
@@ -514,11 +614,56 @@ class Handler(BaseHTTPRequestHandler):
         # title is a location question that would boost an unrelated place.
         match = next((e for e in kb.items() if e["type"] == "faq"
                       and e["fields"]["title"] == text), None)
-        results = ([{"id":match["id"], "type":"faq", "title":text,
+        asking_offices = bool(not match and re.search(r"有哪些|有什么|哪几个|几楼|楼层|办事处|部门|办公室|科室|里面|分布|户政", text))
+        results = ([] if asking_offices else
+                   [{"id":match["id"], "type":"faq", "title":text,
                      "place":match["fields"]["place"]}] if match else kb.search(text, 3))
+        if asking_offices and not kb.retrieve_context(text, k=4):
+            results = kb.search(text, 3)
         top = results[0] if results else {}
         sources = [{"id":r["id"], "type":r["type"], "title":r["title"]} for r in results]
         if not results:
+            # Tier 2: Hybrid RAG over building offices + local ONNX vector embeddings
+            vec_hits = embed.INDEX.search(text, k=6) if embed.INDEX.ready() else []
+            contexts = kb.retrieve_context(text, k=6, vector_hits=vec_hits)
+            if contexts:
+                ctx_sources = [{"id":c["id"], "type":c["type"], "title":c["title"]} for c in contexts[:5]]
+                building_key = next((c["building_key"] for c in contexts if c.get("building_key")), "")
+                started = time.monotonic()
+                answer = None
+                mode = "rag"
+                if llm_lock.acquire(timeout=LLM_LOCK_WAIT):
+                    try:
+                        answer = llm_answer(text, [], contexts=contexts, history=history)
+                    except Exception:
+                        answer = None
+                    finally:
+                        llm_lock.release()
+                if not answer:
+                    answer = self._office_fallback_text(contexts)
+                    mode = "catalog"
+                self.record(text, ctx_sources[0], True, log)
+                resp = {"answer":answer, "sources":ctx_sources, "mode":mode,
+                        "building_key":building_key, "voice":answer_voice(answer[:180]),
+                        "ms":elapsed_ms(started)}
+                if mode == "rag":
+                    resp["model"] = LLM_MODEL
+                return self.send_json(resp)
+            # Tier 3: Soft campus guidance for campus-related edge questions (when LLM is online)
+            if not kb.UNSUPPORTED.search(text) and CAMPUS_TOPIC.search(text):
+                started = time.monotonic()
+                if llm_lock.acquire(timeout=LLM_LOCK_WAIT):
+                    try:
+                        answer = llm_soft_guide(text, history=history)
+                    except Exception:
+                        answer = None
+                    finally:
+                        llm_lock.release()
+                    if answer:
+                        self.record(text, {}, True, log)
+                        return self.send_json({"answer":answer, "sources":[], "mode":"guide",
+                                               "model":LLM_MODEL, "voice":answer_voice(answer[:180]),
+                                               "ms":elapsed_ms(started)})
             self.record(text, top, False, log)
             return self.send_json({"answer":None, "sources":[], "mode":"no-match"})
         # The map owns directions; never invent a route from a list of aliases.
@@ -547,17 +692,22 @@ class Handler(BaseHTTPRequestHandler):
             if answer:
                 self.record(text, top, True, log)
                 return self.send_json({"mode":"catalog", "answer":answer, "sources":sources})
-        # Timing starts before the lock, so ``ms`` covers what the visitor
-        # actually waited for, queue included.
+        # Enrich the primary FAQ with matching building-level offices for richer Qwen3-8B answers.
+        vec_hits = embed.INDEX.search(text, k=4) if embed.INDEX.ready() else []
+        extra_ctx = [c for c in kb.retrieve_context(text, k=4, vector_hits=vec_hits) if c["type"] == "office"][:2]
+        primary_fields = next((e["fields"] for e in kb.items() if e["id"] == top["id"]), {})
+        primary_ctx = {
+            "id": top["id"], "type": "faq", "title": top["title"], "building_key": "",
+            "summary": f"事项：{top['title']}。办理说明：{primary_fields.get('answer','')} 材料：{primary_fields.get('needs','')}。"
+        }
+        contexts = [primary_ctx] + extra_ctx
         started = time.monotonic()
         if not llm_lock.acquire(timeout=LLM_LOCK_WAIT):
-            # Two 8B generations on one machine only halve each other's speed,
-            # so the second question is told to come back instead of queuing.
             self.record(text, top, False, log)
             return self.send_json({"answer":None, "sources":sources, "mode":"busy",
                                    "ms":elapsed_ms(started)})
         try:
-            answer = llm_answer(text, results)
+            answer = llm_answer(text, results, contexts=contexts, history=history)
         except Exception as error:
             self.record(text, top, False, log)
             return self.send_json({"answer":None, "sources":sources,
@@ -566,8 +716,12 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             llm_lock.release()
         self.record(text, top, True, log)
-        return self.send_json({"answer":answer, "sources":sources, "mode":"llm",
-                               "model":LLM_MODEL, "voice":answer_voice(answer), "ms":elapsed_ms(started)})
+        building_key = next((c["building_key"] for c in extra_ctx if c.get("building_key")), "")
+        resp = {"answer":answer, "sources":sources, "mode":"llm",
+                "model":LLM_MODEL, "voice":answer_voice(answer[:180]), "ms":elapsed_ms(started)}
+        if building_key:
+            resp["building_key"] = building_key
+        return self.send_json(resp)
 
     def flow_event(self, flow_id):
         """Record one guided flow step for the dashboard.
@@ -604,6 +758,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, *FILES[path])
         if path == "/health":
             return self.send_json({"places":len(DATA["places"]),"faq":len(DATA["faq"]),
+                                   "offices":kb.office_count(),"embed":embed.INDEX.name(),
                                    "asr_engine":getattr(engines.get("final"),"name","vosk"),
                                    "captions":"captions" in engines,"campus_terms":"terms" in engines,
                                    "asr":"asr" in engines or "final" in engines,"tts":"tts" in engines,
@@ -694,10 +849,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.search_query(payload.get("q",""),
                                      str(payload.get("source") or "web"), payload.get("preview") is not True)
         if path == "/ask":
-            payload = self.read_json(4096)
+            payload = self.read_json(8192)
             if payload is None:
                 return self.reply(400)
-            return self.ask(payload.get("q",""), True)
+            return self.ask(payload.get("q",""), True, payload.get("history"))
         if path.startswith("/flow/") and path.endswith("/event"):
             return self.flow_event(unquote(path[6:-6]))
         if path == "/admin/api/kb":
@@ -789,6 +944,8 @@ if __name__ == "__main__":
     httpd = ThreadingHTTPServer((args.bind,args.port), Handler)
     if speech.ROOT.exists():
         Thread(target=setup,daemon=True).start()
+    else:
+        Thread(target=setup_embed,daemon=True).start()
     # Pull the model into memory now, so the first visitor does not pay the
     # measured 12.28 s cold load. Silent whenever the tunnel is down.
     Thread(target=warm_model,daemon=True).start()

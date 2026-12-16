@@ -491,6 +491,9 @@ body.doing #map{display:none}
 #route .route-act{width:auto;height:auto;min-height:2.25rem;padding:.45em .72em;border-radius:10px;background:#f1f5fa;color:#2c435e;font-size:.82rem;font-weight:600;white-space:nowrap;margin-left:0}
 #route .route-act:hover{background:#fff0e5;color:var(--deep)}
 #route .route-ops>button:last-child:not(.route-act){margin-left:0}
+.stage-tabs{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+#route .stage-tabs button{min-height:1.85rem;padding:.22em .62em;font-size:.78rem;border:1px solid #d7e2ec}
+#route .stage-tabs button[aria-pressed=true]{background:#146456;color:#fff;border-color:transparent}
 
 /* Offline QR code dialog & ticket receipt QR */
 #qrDialog{margin:auto;width:min(92vw,24.5rem);text-align:center;padding:26px 24px 22px}
@@ -516,3 +519,10 @@ body.doing #map{display:none}
 @media(max-width:600px){
  .receipt-qr{width:92px;height:92px}
 }
+
+/* Hybrid RAG & office citation badges */
+.rag-meta{margin-top:.7rem;display:flex;flex-direction:column;gap:6px}
+.rag-badge{display:inline-flex;align-self:flex-start;font-size:.78rem;font-weight:650;padding:.24em .68em;border-radius:999px;background:#e4f5ef;color:#125e55}
+.rag-badge.guide{background:#fff1e6;color:#a53c0c}
+.rag-sources{display:flex;flex-wrap:wrap;gap:6px}
+.rag-src{font-size:.78rem;color:#4a5e75;background:#f2f5f9;border:1px solid var(--edge);border-radius:8px;padding:.18em .55em}

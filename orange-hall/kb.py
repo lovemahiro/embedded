@@ -79,6 +79,10 @@ LOCATION_WORDS = ("在哪", "哪里", "哪儿", "怎么走", "怎么去", "去�
 _LOCK = threading.Lock()
 _BASE = {}                # original catalog loaded from hall.json
 _OVERRIDES = {}           # id -> {"type": str, "payload": dict}
+_OFFICES = []             # structured building-level offices from offices.json
+_OFFICE_DOCS = []         # BM25 index rows for offices
+_OFFICE_IDF = {}
+_OFFICE_AVGDL = 1.0
 _ITEMS = []               # merged entries, catalog order first
 _DOCS = []                # index rows built from _ITEMS
 _IDF = {}
@@ -324,7 +328,230 @@ def catalog():
 def count():
     """Number of indexed documents."""
     with _LOCK:
-        return len(_DOCS)
+        return len(_DOCS) + len(_OFFICE_DOCS)
+
+
+def office_count():
+    """Number of structured building office entries."""
+    with _LOCK:
+        return len(_OFFICES)
+
+
+def _format_office(item):
+    parts = [f"{item['building']}（{item['floor_room']}）· {item['office']}"]
+    if item.get("duties"):
+        parts.append("负责业务：" + item["duties"])
+    if item.get("materials"):
+        parts.append("材料：" + item["materials"])
+    if item.get("hours"):
+        parts.append("时间：" + item["hours"])
+    if item.get("phone"):
+        parts.append("电话：" + item["phone"])
+    return "；".join(parts)
+
+
+def load_offices(document):
+    """Load and index public/offices.json for building-level and hybrid RAG."""
+    global _OFFICES, _OFFICE_DOCS, _OFFICE_IDF, _OFFICE_AVGDL
+    raw = document.get("offices") if isinstance(document, dict) else []
+    cleaned = []
+    for entry in raw or []:
+        if not isinstance(entry, dict):
+            continue
+        oid = str(entry.get("id") or "").strip()[:24]
+        office = str(entry.get("office") or "").strip()[:80]
+        if not oid or not office:
+            continue
+        cleaned.append({
+            "id": oid,
+            "area": str(entry.get("area") or "").strip()[:8],
+            "building_key": str(entry.get("building_key") or "").strip()[:24],
+            "building": str(entry.get("building") or "").strip()[:60],
+            "floor_room": str(entry.get("floor_room") or "").strip()[:60],
+            "office": office,
+            "duties": str(entry.get("duties") or "").strip()[:300],
+            "materials": str(entry.get("materials") or "").strip()[:160],
+            "hours": str(entry.get("hours") or "").strip()[:120],
+            "phone": str(entry.get("phone") or "").strip()[:120],
+            "aliases": [str(a).strip()[:40] for a in (entry.get("aliases") or []) if str(a).strip()],
+            "source": str(entry.get("source") or "").strip()[:80],
+        })
+    docs, df = [], {}
+    for item in cleaned:
+        heading = f"{item['building']} {item['floor_room']} {item['office']}"
+        body_parts = [item["duties"], item["materials"], item["hours"], item["phone"]] + item["aliases"]
+        body = " ".join(p for p in body_parts if p)
+        tf = {}
+        for term in tokens(heading):
+            tf[term] = tf.get(term, 0) + HEADING_WEIGHT
+        for term in tokens(body):
+            tf[term] = tf.get(term, 0) + 1
+        for term in tf:
+            df[term] = df.get(term, 0) + 1
+        summary = _format_office(item)
+        docs.append({
+            "id": item["id"],
+            "type": "office",
+            "title": f"{item['building']} · {item['office']}",
+            "building_key": item["building_key"],
+            "building": item["building"],
+            "summary": summary,
+            "text": heading + " " + body,
+            "flat": _flat(heading + " " + body),
+            "tf": tf,
+            "item": item,
+            "length": max(1, sum(tf.values())),
+        })
+    total = len(docs)
+    idf = {t: math.log((total - c + 0.5) / (c + 0.5) + 1.0) for t, c in df.items()}
+    avgdl = (sum(d["length"] for d in docs) / total) if total else 1.0
+    with _LOCK:
+        _OFFICES, _OFFICE_DOCS, _OFFICE_IDF, _OFFICE_AVGDL = cleaned, docs, idf, avgdl
+
+
+def corpus_for_embeddings():
+    """Compact (id, text) list across FAQs and offices for vector indexing."""
+    with _LOCK:
+        out = []
+        for doc in _DOCS:
+            if doc["type"] == "faq":
+                out.append((doc["id"], doc["text"]))
+        for doc in _OFFICE_DOCS:
+            out.append((doc["id"], doc["summary"] + " " + " ".join(doc["item"]["aliases"])))
+        return out
+
+
+def _search_offices_locked(text, k=6):
+    if not _OFFICE_DOCS:
+        return []
+    literal = _flat(text)
+    terms = []
+    for term in tokens(_query_text(text)):
+        if term not in terms:
+            terms.append(term)
+    if not terms:
+        return []
+    scores = [0.0] * len(_OFFICE_DOCS)
+    for term in terms:
+        weight = CHAR_WEIGHT if len(term) == 1 else 1.0
+        val = _OFFICE_IDF.get(term)
+        if val is None:
+            continue
+        for i, doc in enumerate(_OFFICE_DOCS):
+            f = doc["tf"].get(term, 0)
+            if not f:
+                continue
+            norm = f + K1 * (1.0 - B + B * doc["length"] / _OFFICE_AVGDL)
+            scores[i] += weight * val * f * (K1 + 1.0) / norm
+    multi = [t for t in terms if len(t) > 1]
+    if multi:
+        for i, doc in enumerate(_OFFICE_DOCS):
+            if not any(t in doc["tf"] for t in multi):
+                scores[i] = 0.0
+    for i, doc in enumerate(_OFFICE_DOCS):
+        item = doc["item"]
+        bflat = _flat(item["building"].split("（")[0])
+        oflat = _flat(item["office"].split("（")[0])
+        if bflat and len(bflat) >= 2 and bflat in literal:
+            scores[i] += 8.0
+        if oflat and len(oflat) >= 2 and oflat in literal:
+            scores[i] += 12.0
+        alias_len = max((len(a) for a in map(_flat, item["aliases"]) if len(a) >= 2 and a in literal), default=0)
+        if alias_len:
+            scores[i] += min(16.0, 4.0 * alias_len)
+    ranked = sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)
+    out = []
+    for i in ranked[: max(1, int(k))]:
+        if scores[i] < 2.8:
+            break
+        doc = _OFFICE_DOCS[i]
+        out.append({
+            "id": doc["id"],
+            "type": "office",
+            "title": doc["title"],
+            "building_key": doc["building_key"],
+            "summary": doc["summary"],
+            "score": round(scores[i], 3),
+        })
+    return out
+
+
+def retrieve_context(query, k=6, vector_hits=None):
+    """Hybrid BM25 + Vector RRF retrieval over FAQs and building offices."""
+    text = " ".join(str(query or "").split())[:QUERY_LIMIT]
+    if not text:
+        return []
+    text = normalize(text)
+    if UNSUPPORTED.search(text):
+        return []
+    bm25_main = search(text, k=4)
+    with _LOCK:
+        bm25_off = _search_offices_locked(text, k=8)
+        faq_map = {}
+        place_names = {e["id"]: e["fields"].get("name", "") for e in _ITEMS if e["type"] == "place"}
+        for e in _ITEMS:
+            if e["type"] == "faq":
+                f = e["fields"]
+                place_id = f.get("place", "")
+                summary = f"事项：{f.get('title', '')}（服务类别：{place_names.get(place_id, '')}）。办理说明：{f.get('answer', '')}"
+                if f.get("needs"):
+                    summary += f" 所需材料：{f['needs']}。"
+                faq_map[e["id"]] = {
+                    "id": e["id"],
+                    "type": "faq",
+                    "title": f.get("title", ""),
+                    "place": place_id,
+                    "building_key": "",
+                    "summary": summary,
+                }
+        off_map = {
+            d["id"]: {
+                "id": d["id"],
+                "type": "office",
+                "title": d["title"],
+                "place": "",
+                "building_key": d["building_key"],
+                "summary": d["summary"],
+            }
+            for d in _OFFICE_DOCS
+        }
+        # Building-level fan-out: if user asks what offices are in a specific building, pull all of them.
+        literal = _flat(text)
+        building_fanout = []
+        asking_inside = bool(re.search(r"有哪些|有什么|哪几个|几楼|楼层|办事处|部门|办公室|窗口|科室|里面|分布", text))
+        if asking_inside:
+            seen_b = set()
+            for d in _OFFICE_DOCS:
+                bname = _flat(d["item"]["building"].split("（")[0])
+                if bname and len(bname) >= 2 and bname in literal:
+                    seen_b.add(d["building_key"])
+            if seen_b:
+                building_fanout = [d["id"] for d in _OFFICE_DOCS if d["building_key"] in seen_b]
+
+    # RRF fusion across BM25 FAQs, BM25 offices, building fan-out, and semantic vector hits
+    rrf = {}
+    def bump(doc_id, rank, weight=1.0):
+        if doc_id in faq_map or doc_id in off_map:
+            rrf[doc_id] = rrf.get(doc_id, 0.0) + weight / (30.0 + rank)
+
+    for rank, item in enumerate(bm25_main, 1):
+        if item["type"] == "faq":
+            bump(item["id"], rank, 1.25)
+    for rank, item in enumerate(bm25_off, 1):
+        bump(item["id"], rank, 1.15)
+    for rank, oid in enumerate(building_fanout, 1):
+        bump(oid, rank, 1.4)
+    for rank, (doc_id, sim) in enumerate(vector_hits or [], 1):
+        bump(doc_id, rank, 1.2 * max(0.5, float(sim)))
+
+    ordered = sorted(rrf.items(), key=lambda pair: pair[1], reverse=True)
+    limit = max(k, len(building_fanout)) if building_fanout else k
+    results = []
+    for doc_id, score in ordered[: max(1, int(limit))]:
+        entry = dict(faq_map.get(doc_id) or off_map[doc_id])
+        entry["score"] = round(score, 4)
+        results.append(entry)
+    return results
 
 
 def _exact(docs, text):

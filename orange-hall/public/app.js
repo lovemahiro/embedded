@@ -4,7 +4,7 @@ import {resolve} from './guide.js'
 import {directory,serviceLinks} from './directory.js'
 import {campuses,pointFor,destinations,defaultOrigin,areaPoints,matches} from './campus.js'
 import {campusPlan,highlight,drawRoute} from './atlas.js'
-import {findRoute} from './route.js'
+import {planNavigation,amapNavUrl} from './route.js'
 import {qrSvg} from './qr.js'
 import {icon} from './icons.js'
 import {mic,cancelMic,speak,stopSpeech,continueVoice,finishVoice} from './voice.js'
@@ -61,8 +61,9 @@ function fitKeyboard(){
    window.scrollTo(0,0)
  }
 }
-let area='',currentPoint='',currentLink='',currentRoute=null,shareOrigin=''
-const originByArea={...defaultOrigin}
+let area='',currentPoint='',currentLink='',currentPlan=null,crossStage='arrive',shareOrigin=''
+let originKey=defaultOrigin.nh
+const formatDist=m=>m>=1000?(m/1000).toFixed(1)+' 公里':m+' 米'
 const isLoopbackHost=h=>['127.0.0.1','localhost','::1'].includes(h)
 function getShareOrigin(){
  if(shareOrigin)return shareOrigin
@@ -106,43 +107,79 @@ function showQr({title,subtitle='',payload,hint='',altPayload='',altLabel='',pri
 }
 function syncOriginSelect(){
  const sel=$('#origin')
- if(!sel||!area)return
- const list=areaPoints(area)
- const cur=originByArea[area]||defaultOrigin[area]||list[0]?.key||''
- originByArea[area]=cur
- sel.innerHTML=list.map(p=>`<option value="${p.key}">${esc(p.name)}</option>`).join('')
- sel.value=cur
+ if(!sel)return
+ if(!sel.childElementCount){
+   sel.innerHTML=Object.entries(campuses).map(([key,c])=>
+     `<optgroup label="${esc(c.name)}校区">${areaPoints(key).map(p=>`<option value="${p.key}">${esc(c.name)} · ${esc(p.name)}</option>`).join('')}</optgroup>`
+   ).join('')
+ }
+ sel.value=originKey
 }
-function switchArea(next){
+function loadAreaSvg(next){
  if(area!==next){
    area=next
    $('#floor').innerHTML=campusPlan(area)
    all('[data-area]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.area===area)))
-   syncOriginSelect()
    resetZoom()
  }
+}
+function switchArea(next){
+ loadAreaSvg(next)
  showPoint()
 }
-function showPoint(key){
+function paintPlan(plan){
+ const origin=pointFor(originKey)
+ if(!plan){
+   highlight('')
+   drawRoute(null,origin?.area===area?origin:null,null)
+   return
+ }
+ if(!plan.cross){
+   loadAreaSvg(plan.to.area)
+   highlight(plan.to.key)
+   drawRoute(plan.leg,plan.from,plan.to,{start:'起',end:'终'})
+   return
+ }
+ if(crossStage==='depart'){
+   loadAreaSvg(plan.depart.area)
+   highlight(plan.depart.from.key)
+   drawRoute(plan.depart.leg,plan.depart.from,plan.depart.to,{start:'起',end:'出'})
+ }else{
+   loadAreaSvg(plan.arrive.area)
+   highlight(plan.arrive.to.key)
+   drawRoute(plan.arrive.leg,plan.arrive.from,plan.arrive.to,{start:'入',end:'终'})
+ }
+}
+function showPoint(key,keepStage=false){
  const p=pointFor(key)
- if(p&&area!==p.area)switchArea(p.area)
- const c=campuses[area]
+ if(!keepStage)crossStage='arrive'
+ const origin=pointFor(originKey)
+ const plan=p&&origin?planNavigation(origin,p):null
  currentPoint=key||''
- highlight(key)
- const origin=pointFor(originByArea[area]||defaultOrigin[area])
- const walk=p&&origin?findRoute(area,origin,p):null
- currentRoute=walk
- drawRoute(walk,origin,p)
+ currentPlan=plan
+ if(p&&!plan?.cross)loadAreaSvg(p.area)
+ paintPlan(plan)
+ const c=campuses[p?.area||area]
  const meta=$('#walkmeta')
  if(meta){
-   meta.textContent=!p?'':walk?.same?'当前就在起点位置':walk?`约 ${walk.meters} 米 · 步行约 ${walk.minutes} 分钟`:''
+   meta.textContent=!p?'':plan?.same?'当前就在起点位置':plan?.cross?`跨校区 · 全程约 ${formatDist(plan.meters)} · 步行${plan.walkMin}分 / 骑行${plan.bikeMin}分`:plan?`约 ${formatDist(plan.meters)} · 步行约 ${plan.walkMin} 分钟`:''
  }
- const query='武汉理工大学'+c.name+'校区'+(p?.name||'')
- const link=p?'https://uri.amap.com/search?city=wuhan&keyword='+encodeURIComponent(query)+'&callnative=0':c.url
+ const link=p?amapNavUrl(origin,p,campuses):c.url
  currentLink=link
- const routeNote=p?(walk?.same?`${p.note}（当前已设为出发起点）`:walk?`从 ${origin.name} 步行约 ${walk.meters} 米（约 ${walk.minutes} 分钟）。${p.note}`:p.note):c.address+'，点选地标查看路线与详情。'
- route.innerHTML=`<div class="pinbox">${icon('pin')}</div><div class="location"><b>${p?c.name+' · '+p.name:c.title}</b><p>${esc(routeNote)}</p></div>
- <div class="route-ops">${p&&!walk?.same?'<button class="route-act" data-action="set-origin" title="设为当前出发起点">设为起点</button>':''}<button class="route-act" data-action="qr-map" title="手机扫码导航">${icon('qr')}<span>扫码导航</span></button><a class="amap" href="${link}" target="_blank" rel="noopener">高德地图 ↗</a>${p?'<button data-action="clear" aria-label="清除选中地点">'+icon('close')+'</button>':''}</div>`
+ const routeNote=!p
+   ?c.address+'，点选地标查看路线与详情。'
+   :plan?.same
+     ?`${p.note}（当前已设为出发起点）`
+     :plan?.cross
+       ?`跨校区：${campuses[origin.area].name}·${origin.name} → ${c.name}·${p.name}（全程约 ${formatDist(plan.meters)}，步行约 ${plan.walkMin} 分钟 / 骑行约 ${plan.bikeMin} 分钟）。${plan.bridge.hint}`
+       :plan
+         ?`从 ${origin.name} 步行约 ${formatDist(plan.meters)}（约 ${plan.walkMin} 分钟）。${p.note}`
+         :p.note
+ const stages=plan?.cross
+   ?`<div class="stage-tabs" role="group" aria-label="跨校区路线分段"><button class="route-act" data-stage="depart" aria-pressed="${crossStage==='depart'}">① ${campuses[plan.depart.area].name}离校 (${plan.depart.meters}m)</button><button class="route-act" data-stage="arrive" aria-pressed="${crossStage==='arrive'}">③ ${campuses[plan.arrive.area].name}入校 (${plan.arrive.meters}m)</button></div>`
+   :''
+ route.innerHTML=`<div class="pinbox">${icon('pin')}</div><div class="location"><b>${p?c.name+' · '+p.name:c.title}</b><p>${esc(routeNote)}</p>${stages}</div>
+ <div class="route-ops">${p&&!plan?.same?'<button class="route-act" data-action="set-origin" title="设为当前出发起点">设为起点</button>':''}<button class="route-act" data-action="qr-map" title="手机扫码导航">${icon('qr')}<span>扫码导航</span></button><a class="amap" href="${link}" target="_blank" rel="noopener">高德地图 ↗</a>${p?'<button data-action="clear" aria-label="清除选中地点">'+icon('close')+'</button>':''}</div>`
 }
 function buildingFor(id){
  if(id==='C03')return pointFor(area==='mf'?'westlib':'lib')
@@ -159,6 +196,7 @@ function findPoint(p){
  if(matchMedia('(max-width:800px)').matches)map.scrollIntoView({block:'start'})
 }
 function campusQuestion(q){
+ if(/有哪些|有什么|哪几个|办事处|部门|办公室|窗口|科室|几楼|楼层|户政|电话|业务|负责|干嘛|怎么办/.test(q))return false
  const clean=norm(q).replace(/武汉理工大学|武理|校区|请问|我想去|怎么去|怎么走|在哪里|在哪儿|在哪边|在哪|在什么地方|怎么到|怎么找|带我去|找一下|导航到|的位置|位置|地图|导览|路线|平面图|^去/g,'')
  if(!clean)return false
  const c=Object.keys(campuses).find(k=>[campuses[k].name,k==='nh'?'南湖南院':k==='jh'?'南湖北院':'马区'].includes(clean))
@@ -342,22 +380,29 @@ async function ask(raw,result){
    if(mine!==askId)return
    if(results)found=merge(results,found)
  }
- active={q,result:found,from,listState}
+ const canAskRag=!local&&!found.f&&!found.id
+ const recentHistory=history.slice(-4,-1).map(h=>({q:h.q,a:h.answerText||h.result?.f?.answer||''})).filter(h=>h.q)
+ active={q,result:found,from,listState,answerText:found.f?.answer||''}
  history.push(active)
  if(history.length>10)history.shift()
  if(input.value.trim()===q)input.value=''
  render()
- if(originalOnly||!$('#brief'))lookup(q,true)
- if(!originalOnly&&$('#brief')){
+ if((originalOnly||!$('#brief'))&&!canAskRag)lookup(q,true)
+ if((!originalOnly&&$('#brief'))||canAskRag){
    const button=$('#read')
    if(button)button.disabled=true
-   const detail={q,expected:found.f?'Q'+String(data.faq.indexOf(found.f)+1).padStart(2,'0'):null}
+   const detail={
+     q,
+     expected:found.f?'Q'+String(data.faq.indexOf(found.f)+1).padStart(2,'0'):null,
+     history:recentHistory,
+     onAnswer:text=>{if(active)active.answerText=text}
+   }
    document.dispatchEvent(new CustomEvent('hall:answered',{detail}))
    try{await detail.pending}
    finally{if(button)button.disabled=false}
-   if(mine!==askId||!button?.isConnected||document.hidden)return
+   if(mine!==askId||document.hidden)return
  }
- if(auto&&$('#read'))read()
+ if(auto&&$('#read')&&!$('#read').disabled)read()
 }
 function read(){const b=$('#read');if(b&&!b.disabled)speak(b.dataset.index,b.querySelector('span'),notice)}
 function render(){
@@ -386,7 +431,7 @@ function render(){
  if($('#read'))$('#read').onclick=read
  if($('#brief'))$('#brief').onclick=()=>{
    stopSpeech()
-   const detail={q:f.title,expected:'Q'+String(index+1).padStart(2,'0'),manual:true}
+   const detail={q:f.title,expected:'Q'+String(index+1).padStart(2,'0'),manual:true,onAnswer:text=>{if(active)active.answerText=text}}
    document.dispatchEvent(new CustomEvent('hall:answered',{detail}))
  }
  if(building)showPoint(building.key)
@@ -398,7 +443,7 @@ function reset(){
  askId++
  cancelMic();stopSpeech();notice()
  input.value='';history=[];batch=0;active=null
- audioChosen=false;auto=false;audioState();openMap(false);$('#sources').close();$('#qrDialog')?.close();Object.assign(originByArea,defaultOrigin);switchArea('jh');syncOriginSelect();resetZoom();home()
+ audioChosen=false;auto=false;audioState();openMap(false);$('#sources').close();$('#qrDialog')?.close();originKey=defaultOrigin.nh;syncOriginSelect();switchArea('jh');resetZoom();home()
  $('#prompt').close();idle=Date.now()
  window.scrollTo(0,0)
 }
@@ -406,6 +451,11 @@ function actions(e){
  const b=e.target.closest('button')
  if(!b||!data)return
  const d=b.dataset
+ if(d.stage&&currentPlan?.cross){
+   crossStage=d.stage
+   showPoint(currentPoint,true)
+   return
+ }
  if(d.area){
    switchArea(d.area)
    if(tab==='find'&&$('#filter')){zone=d.area;$('#filter').value='';filter()}
@@ -430,20 +480,20 @@ function actions(e){
  case 'clear':switchArea(area);break
  case 'set-origin':
    if(currentPoint&&pointFor(currentPoint)){
-     originByArea[area]=currentPoint
+     originKey=currentPoint
      syncOriginSelect()
      showPoint(currentPoint)
-     notice('已将「'+pointFor(currentPoint).name+'」设为当前出发起点。')
+     notice('已将「'+campuses[pointFor(currentPoint).area].name+' · '+pointFor(currentPoint).name+'」设为当前出发起点。')
    }
    break
  case 'qr-map':{
-   const p=pointFor(currentPoint),c=campuses[area]
-   const sub=p?(currentRoute&&!currentRoute.same?`${c.name} · ${p.name}（从${pointFor(originByArea[area])?.name||''}步行约 ${currentRoute.meters} 米 / ${currentRoute.minutes} 分钟）`:`${c.name} · ${p.name}`):c.title
+   const p=pointFor(currentPoint),origin=pointFor(originKey),c=campuses[p?.area||area]
+   const sub=p?(currentPlan&&!currentPlan.same?`${campuses[origin.area].name}·${origin.name} → ${c.name}·${p.name}（约 ${formatDist(currentPlan.meters)}，步行约 ${currentPlan.walkMin} 分钟）`:`${c.name} · ${p.name}`):c.title
    showQr({
-     title:'手机扫码 · 高德地图导航',
+     title:currentPlan?.cross?'手机扫码 · 高德跨校区导航':'手机扫码 · 高德地图导航',
      subtitle:sub,
      payload:currentLink||c.url,
-     hint:'微信或手机相机扫码，即可在手机高德地图查看位置并步行导航。'
+     hint:'微信或手机相机扫码，即可在手机高德地图直接开启起点到终点导航。'
    })
    break
  }
@@ -483,9 +533,10 @@ async function init(){
  $('#closeQr').onclick=()=>$('#qrDialog').close()
  document.addEventListener('hall:qr',e=>{if(e.detail)showQr(e.detail)})
  $('#origin').onchange=e=>{
-   originByArea[area]=e.target.value
+   originKey=e.target.value
    showPoint(currentPoint)
  }
+ syncOriginSelect()
  fetch('health',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(h=>{
    if(h?.share_url){shareOrigin=h.share_url;window.hallShareOrigin=shareOrigin}
    else if(!isLoopbackHost(location.hostname))window.hallShareOrigin=location.origin
@@ -581,5 +632,5 @@ async function init(){
  })
 }
 init().catch(err=>{console.error(err);content.innerHTML='<p>无法加载服务资料，请检查连接后刷新。</p><button id="retry">重新加载</button>';$('#retry').onclick=()=>location.reload()})
-// public/flow.js drives the guided flow and needs the map without a chat turn
-window.hallMap={setRoute,openMap}
+// public/flow.js and public/llm.js drive the map without creating a chat turn
+window.hallMap={setRoute,openMap,showPoint}
