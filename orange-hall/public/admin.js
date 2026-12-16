@@ -264,6 +264,12 @@ function rowHtml(item){
  const place=item.type==='place'
  const detail=place
   ?field('关键词','aliases',(fields.aliases||[]).join('、'),{placeholder:'多个关键词用逗号分隔',max:200})
+   +field('办理单位','office',fields.office,{max:120})
+   +field('办公地点','location',fields.location,{max:400})
+   +field('联系电话','phone',fields.phone,{max:200})
+   +field('办公时间','hours',fields.hours,{max:200})
+   +field('温馨提示','note',fields.note,{max:400})
+   +field('信息来源','source',fields.source,{max:300,placeholder:'https://…'})
   :field('答案','answer',fields.answer,{textarea:true})
    +field('所需材料','needs',fields.needs,{max:120})
    +field('关联服务','place',fields.place,{max:12})

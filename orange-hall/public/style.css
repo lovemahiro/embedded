@@ -104,6 +104,13 @@ form button svg{width:1.37rem;height:1.37rem}
 .reply{line-height:1.83;font-size:1.03rem}
 .material{background:#f4f7fb;padding:.7em 1em;margin:.85em 0;border-radius:12px;font-size:.92em}
 .material b{display:block}
+.office{background:#f4f7fb;padding:.75em 1em;margin:.85em 0;border-radius:12px;font-size:.9em;line-height:1.7}
+.office>b{display:block;margin-bottom:.25em;color:#33465e}
+.office dl{margin:0}
+.office dl>div{display:flex;gap:.6em;padding:.12em 0}
+.office dt{flex:0 0 4.6em;color:#5b6b80}
+.office dd{margin:0;flex:1;min-width:0;overflow-wrap:anywhere}
+.office-src{display:inline-block;margin-top:.35em;font-size:.86em;font-weight:600;color:var(--deep);text-decoration:none}
 .dest{background:#f1f5fa;font-weight:600;margin-top:.65rem}
 
 .related{margin-top:1em;gap:8px;flex-wrap:wrap;padding-bottom:8px}

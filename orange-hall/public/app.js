@@ -294,6 +294,14 @@ async function ask(raw,result){
  if(auto&&$('#read'))read()
 }
 function read(){const b=$('#read');if(b&&!b.disabled)speak(b.dataset.index,b.querySelector('span'),notice)}
+// Structured office details from hall.json; absent fields are simply omitted.
+function officeCard(p){
+ if(!p)return ''
+ const rows=[['办理单位',p.office],['办公地点',p.location],['联系电话',p.phone],['办公时间',p.hours],['温馨提示',p.note]]
+ const body=rows.filter(([,value])=>value).map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')
+ const link=/^https?:\/\//.test(p.source||'')?`<a class="office-src" href="${esc(p.source)}" target="_blank" rel="noopener noreferrer">信息来源 ↗</a>`:''
+ return body||link?`<div class="office"><b>办事地点</b><dl>${body}</dl>${link}</div>`:''
+}
 function render(){
  nav('home')
  const {q,result:r,from}=active
@@ -312,7 +320,7 @@ function render(){
  content.innerHTML=`<div class="answerTop"><button data-action="home">${icon('back')}常见问题</button>${from!=='home'?'<button data-action="return-list">返回列表</button>':history.length>1?'<button data-action="prev">上一问</button>':''}</div>
  <div class="question">${esc(q)}</div>
  <div class="who"><img src="orange.svg" alt="">小橙${index>=0?`<button id="read" data-index="${index}">${icon('sound')}<span>朗读</span></button>`:''}</div>
- <div class="reply">${details}</div>
+ <div class="reply">${details}${r.options||r.hello||r.help||r.entry||r.outside?'':officeCard(p)}</div>
  ${summary?'<div class="qwen-tools"><button id="brief">千问提炼要点</button><span role="status"></span></div>':''}
  ${links?`<div class="service-links">${links}</div>`:''}
  <div class="related">${related}</div>`

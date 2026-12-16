@@ -192,6 +192,8 @@ systemctl --user enable --now orange-hall.service
 ## 数据与范围
 
 - public/hall.json 包含三个分类、20 项服务、30 条办事指南。仅由可信开发者维护，纯文本字段不填 HTML。修改后重启服务并刷新网页。
+- 20 项服务均带 `office`（承办单位）、`location`（办公地点与窗口）、`phone`（联系电话）、`hours`（办公时间）、`note`（办理提示）、`source`（官方信息来源链接），前台回答下方以「办事地点」卡片展示，后台知识库「服务」条目可直接修改；`campus.js` 的 `destinations` 同步把服务关联到地图地标（求实楼、立德楼、爱特楼、就业大楼、保卫处等）。
+- 办事地点信息（2026-12-16 依武汉理工大学官方公开网页核对）：学工部内设机构一览表（stuplaza.whut.edu.cn，立德楼各办公室与学生资助、心理、就业、社区事务）、网络信息中心联系方式（nic.whut.edu.cn，爱特楼19—20楼及各校园卡服务点）、保卫处内设机构（bwc.whut.edu.cn，鉴一教学楼办事服务大厅与校园110）、档案馆与图书馆开放时间（lib.whut.edu.cn）、财务处及本科生院办公地点（东院求实楼／原东院综合楼，见迎新网及学院公开通知）。办公时间、窗口房间号和电话可能随学校调整变化，现场以学校最新公示为准。
 - 办事口径来源（2026-12-15 依武汉理工大学官方公开网站整理）：本科生院 jwc.whut.edu.cn（休复学、成绩单、在读证明、缓考、选课与课表）；网络信息中心 nic.whut.edu.cn（校园卡挂失／解挂／补办、校园网接入、统一身份认证密码重置）；校园缴费平台 cwsf.whut.edu.cn 与财务处（学费缴纳、电子票据）；就业信息网 scc.whut.edu.cn（网上签约、职业发展咨询室）；图书馆 lib.whut.edu.cn（图书借阅管理办法）；心理健康教育中心 stuplaza.whut.edu.cn（心理咨询预约指南）；迎新网 welcome.whut.edu.cn（新生报到、绿色通道）；保卫处 bwc.whut.edu.cn（入校与来访邀约）；学生工作部（学生证补办、宿舍调整、资助与助学贷款）。以上为公开网页口径，可能与最新通知有差异，以学校官方发布为准。
 - `public/guide.js` 负责本地词组匹配，`public/directory.js` 负责分类搜索与校方链接。`public/campus.js` 将部分服务关联到校园地标。服务编号仅供后台关联知识库、工单和语音使用。维护服务时请保留已有编号和事项顺序。
 - kb.py 是零依赖的 BM25 检索（k1=1.5、b=0.75），admin.py 负责 SQLite 统计与知识库改写，accounts.py 负责账号、会话与成员审核，都只用 Python 标准库。检索在查询侧先剔除「什么／哪里／怎么办」这类疑问词，整句原样命中与窗口编号命中另有加权，避免小语料把疑问句当成主题。server.py 新增 `/catalog`、`/search`、`/ask`、`/admin/api/stats`、`/admin/api/kb`、`DELETE /admin/api/kb/<id>`、`/auth/me`、`/auth/register`、`/auth/login`、`/auth/logout` 与 `/admin/api/users`；/health 追加 kb 索引条数、db 状态、presence 与 llm。

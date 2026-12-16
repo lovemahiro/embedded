@@ -43,7 +43,8 @@ VERBATIM_CAP = 6.0
 CODE_BOOST = 5.0          # a window code written inside a longer question
 LOCATION_BOOST = 1.15     # "where is ..." favours a window over a page of text
 QUERY_LIMIT = 200         # longest accepted query, in characters
-FIELDS = {"place": ("name", "aliases"),
+PLACE_EXTRA = ("office", "location", "phone", "hours", "note", "source")
+FIELDS = {"place": ("name", "aliases") + PLACE_EXTRA,
           "faq": ("title", "answer", "needs", "place", "aliases")}
 
 # Applied to both sides of the index, so a question word can never be a match.
@@ -164,10 +165,14 @@ def _collect():
         place_id = str(place.get("id") or "").strip()
         if not place_id or place_id in index:
             continue
-        entry = {"id": place_id, "type": "place", "overridden": False,
-                 "fields": {"name": str(place.get("name") or "").strip(),
-                            "aliases": [str(a).strip() for a in place.get("aliases") or []
-                                        if str(a).strip()]}}
+        fields = {"name": str(place.get("name") or "").strip(),
+                  "aliases": [str(a).strip() for a in place.get("aliases") or []
+                              if str(a).strip()]}
+        for key in PLACE_EXTRA:
+            value = str(place.get(key) or "").strip()
+            if value:
+                fields[key] = value
+        entry = {"id": place_id, "type": "place", "overridden": False, "fields": fields}
         index[place_id] = entry
         items.append(entry)
     for number, faq in enumerate(_BASE.get("faq") or [], 1):
@@ -304,6 +309,10 @@ def catalog():
             aliases = list(fields.get("aliases") or [])
             if aliases:
                 item["aliases"] = aliases
+            for key in PLACE_EXTRA:
+                value = fields.get(key) or place.get(key)
+                if value:
+                    item[key] = value
             places.append(item)
         faqs = []
         for number, faq in enumerate(_BASE.get("faq") or [], 1):
