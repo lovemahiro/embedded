@@ -7,6 +7,7 @@ import os
 import re
 import sqlite3
 
+import accounts
 import admin
 import dialogue
 
@@ -147,8 +148,8 @@ def handle(handler, path, catalog):
     op = path.split("/")[-1]
     if op not in (("list", "update") if staff else ("options", "create", "lookup", "cancel", "lost")):
         return handler.reply(404)
-    if not os.environ.get("ADMIN_TOKEN"):
-        return handler.reply(503, data="请先配置后台口令".encode())
+    if not os.environ.get("ADMIN_TOKEN") and not accounts.has_users():
+        return handler.reply(503, data="请先配置后台口令或注册管理员账号".encode())
     if staff and not handler.authorized():
         return handler.reply(403)
     if handler.headers.get_content_type() != "application/json":

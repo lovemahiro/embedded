@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#f5f7fa">
+<title>运营后台登录 · 武理校园助手</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="admin.css">
+<link rel="stylesheet" href="auth.css">
+<link rel="icon" href="logo.svg">
+</head>
+<body class="auth-page">
+<main class="authcard">
+  <div class="authbrand"><img src="logo.svg" alt="">武理校园助手 · 运营后台</div>
+  <p class="authsub" id="auth-sub">登录后管理咨询统计、业务工单、知识库与办事流程。</p>
+  <div class="authtabs" role="tablist" aria-label="登录或注册">
+    <button type="button" id="tab-login" role="tab" aria-selected="true" aria-controls="form-login">登录</button>
+    <button type="button" id="tab-register" role="tab" aria-selected="false" aria-controls="form-register">注册</button>
+  </div>
+  <div class="authform" id="form-login" role="tabpanel" aria-labelledby="tab-login">
+    <label>用户名<input id="login-user" autocomplete="username" maxlength="24" placeholder="输入账号"></label>
+    <label>密码<input id="login-pass" type="password" autocomplete="current-password" maxlength="72" placeholder="输入密码"></label>
+    <p class="autherr" id="login-msg" role="alert"></p>
+    <button type="button" class="primary" id="login-go">登录</button>
+  </div>
+  <div class="authform" id="form-register" role="tabpanel" aria-labelledby="tab-register" hidden>
+    <label>用户名<input id="reg-user" autocomplete="username" maxlength="24" placeholder="2–24 位中文、字母、数字或下划线"></label>
+    <label>密码<input id="reg-pass" type="password" autocomplete="new-password" maxlength="72" placeholder="至少 8 位"></label>
+    <label>确认密码<input id="reg-pass2" type="password" autocomplete="new-password" maxlength="72" placeholder="再输入一次密码"></label>
+    <p class="authnote" id="reg-note">首个注册的账号自动成为管理员并立即登录；之后注册的账号需管理员在后台「成员管理」中审核通过后才能登录。</p>
+    <p class="autherr" id="reg-msg" role="alert"></p>
+    <p class="authok" id="reg-ok" role="status"></p>
+    <button type="button" class="primary" id="reg-go">注册账号</button>
+  </div>
+  <div class="authfoot"><a href="/">← 返回前台</a><span>仅限授权的运营人员使用</span></div>
+</main>
+<script type="module" src="login.js"></script>
+</body>
+</html>

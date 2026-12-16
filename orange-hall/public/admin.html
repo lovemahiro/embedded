@@ -19,8 +19,9 @@
     <button data-jump="flows">办事流程</button>
     <button data-jump="kb">知识库</button>
     <button data-jump="recent">最近交互</button>
+    <button data-jump="users" id="nav-users" hidden>成员</button>
   </nav>
-  <div class="tools"><a class="tools-link" href="/"><i data-icon="back"></i>返回前台</a><button id="refresh" aria-label="刷新数据" title="刷新数据"><i data-icon="refresh"></i></button></div>
+  <div class="tools"><span id="who" class="who" hidden><span id="who-name"></span><span id="who-role"></span></span><a class="tools-link" href="/"><i data-icon="back"></i>返回前台</a><button id="logout" class="authout" type="button" hidden>退出登录</button><button id="refresh" aria-label="刷新数据" title="刷新数据"><i data-icon="refresh"></i></button></div>
 </header>
 <main class="board">
   <section id="summary" class="panel" aria-label="概览">
@@ -87,6 +88,16 @@
     </div>
     <p class="hint">咨询记录仅用于课程演示的统计与知识库维护，可按需清空数据库文件。</p>
   </section>
+  <section id="users" class="panel" aria-label="成员管理" hidden>
+    <div class="panelhead"><h2>成员管理</h2><span id="users-count" class="stamp"></span><button class="small" id="reloadUsers" type="button">刷新名单</button></div>
+    <div class="tablewrap">
+      <table class="usertable">
+        <thead><tr><th>账号</th><th>角色</th><th>状态</th><th>注册时间</th><th>操作</th></tr></thead>
+        <tbody id="users-body"></tbody>
+      </table>
+    </div>
+    <p class="hint">首个注册的账号自动成为管理员；之后注册的账号在此审核通过后才能登录。停用账号会立即使其登录失效。</p>
+  </section>
 </main>
 <footer><span><i data-icon="info"></i>课程演示 · 数据仅保存在本机</span><a class="tools-link" href="/">回到前台咨询</a></footer>
 <div id="auth" hidden>
@@ -95,6 +106,7 @@
     <p id="auth-note">服务端设置了 ADMIN_TOKEN，请先输入口令。</p>
     <input id="auth-input" type="password" autocomplete="off" aria-label="后台访问口令">
     <button id="auth-save" class="primary">进入后台</button>
+    <p class="authalt">也可以 <a href="/login.html">使用账号登录</a></p>
   </div>
 </div>
 <script type="module" src="admin.js"></script>

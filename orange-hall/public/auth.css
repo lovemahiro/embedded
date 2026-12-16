@@ -1,0 +1,24 @@
+/* Sign-in and registration page for the admin console. Loaded after style.css. */
+body.auth-page{display:grid;place-items:center;height:auto;min-height:100vh;padding:clamp(16px,4vw,48px) 16px;background:linear-gradient(140deg,#fff4ec,#f2f5f9 46%,#eaf0f8);overflow:auto}
+main.authcard{display:block;flex:none;width:min(440px,100%);max-width:440px;min-height:0;margin:0;padding:clamp(22px,3.4vw,36px);background:#fff;border:1px solid var(--edge);border-radius:22px;box-shadow:0 18px 44px #14223524}
+.authbrand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:1.16rem;letter-spacing:.01em}
+.authbrand img{width:1.9em;height:1.9em}
+.authsub{color:var(--muted);font-size:.86rem;margin-top:8px;line-height:1.65}
+.authtabs{display:flex;gap:6px;margin:20px 0 18px;padding:4px;border-radius:12px;background:#f1f5f9}
+.authtabs button{flex:1;min-height:38px;border-radius:9px;font-weight:650;color:#526581}
+.authtabs button:hover{color:var(--deep)}
+.authtabs button[aria-selected=true]{background:#fff;color:var(--deep);box-shadow:0 1px 4px #1422351c}
+.authform{display:flex;flex-direction:column;gap:12px}
+.authform label{display:flex;flex-direction:column;gap:6px;font-size:.8rem;color:var(--muted)}
+.authform input{width:100%;padding:11px 12px;font-size:.95rem;color:#202e45;background:#f4f7fb;border:1px solid transparent;border-radius:11px}
+.authform input:focus{background:#fff;border-color:#ff914d;outline:none}
+.authform .primary{width:100%;min-height:44px;margin-top:2px}
+.authnote{color:var(--muted);font-size:.8rem;line-height:1.6}
+.autherr{color:#a33a12;background:#fff0e6;border-radius:9px;padding:8px 10px;font-size:.82rem;line-height:1.55}
+.autherr:empty{display:none}
+.authok{color:#176b60;background:#d7f5ef;border-radius:9px;padding:8px 10px;font-size:.82rem;line-height:1.55}
+.authok:empty{display:none}
+.authfoot{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:20px;font-size:.8rem;color:var(--muted)}
+.authfoot a{color:#4b6078;text-decoration:none;font-weight:600}
+.authfoot a:hover{color:var(--deep)}
+@media (max-width:420px){.authfoot{flex-direction:column;align-items:flex-start}}

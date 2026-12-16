@@ -10,6 +10,10 @@ const FONT='12px "Microsoft YaHei","PingFang SC","WenQuanYi Zen Hei",sans-serif'
 let entries=[]
 let snapshot={overview:{},top:[],hourly:[],recent:[],flows:{flows:[]}}
 let resizeTimer=0
+let currentUser=null
+let tokenMode=false
+let canManage=false
+let users=[]
 
 const token=()=>sessionStorage.getItem(TOKEN_KEY)||''
 
@@ -19,8 +23,16 @@ async function call(path,options={}){
  if(value)headers['X-Admin-Token']=value
  if(options.body)headers['Content-Type']='application/json'
  const response=await fetch(path,{...options,headers})
- if(response.status===403){askToken('口令不正确，请重新输入。');throw new Error('forbidden')}
- if(!response.ok)throw new Error('HTTP '+response.status)
+ if(response.status===401){location.href='/login.html';throw new Error('unauthorized')}
+ if(response.status===403){
+  if(tokenMode&&!currentUser){askToken('口令不正确，请重新输入。');throw new Error('forbidden')}
+  throw new Error('forbidden')
+ }
+ if(!response.ok){
+  let message='HTTP '+response.status
+  try{const data=await response.json();if(data&&data.error)message=data.error}catch{}
+  throw new Error(message)
+ }
  return response.json()
 }
 
@@ -396,6 +408,53 @@ $('#queue').onclick=async event=>{
  }catch{msg.textContent='处理失败，请刷新核对工单状态。'}
  finally{b.disabled=false}
 }
+/* ---------- member accounts (administrators only) ---------- */
+
+const USER_STATUS={active:'正常',pending:'待审核',disabled:'已停用'}
+const USER_ROLE={admin:'管理员',staff:'运营成员'}
+
+function renderUsers(){
+ const body=$('#users-body')
+ if(!body)return
+ $('#users-count').textContent=users.length?'共 '+users.length+' 个账号':''
+ if(!users.length){body.innerHTML='<tr><td colspan="5" class="empty">暂无账号</td></tr>';return}
+ body.innerHTML=users.map(user=>{
+  const actions=[]
+  if(user.status==='pending')actions.push('<button type="button" class="small" data-user-action="approve" data-user-id="'+user.id+'">通过审核</button>')
+  if(user.status==='disabled')actions.push('<button type="button" class="small" data-user-action="enable" data-user-id="'+user.id+'">重新启用</button>')
+  if(user.status==='active'&&(!currentUser||user.id!==currentUser.id))actions.push('<button type="button" class="small" data-user-action="disable" data-user-id="'+user.id+'">停用</button>')
+  const tone=user.status==='active'?'ok':user.status==='pending'?'wait':'no'
+  return '<tr data-user="'+user.id+'"><td>'+esc(user.username)+'</td><td>'+esc(USER_ROLE[user.role]||user.role)+'</td>'
+   +'<td><span class="'+tone+'">'+esc(USER_STATUS[user.status]||user.status)+'</span></td>'
+   +'<td>'+esc(String(user.created_ts||'').replace('T',' '))+'</td>'
+   +'<td><div class="ops">'+(actions.join('')||'<span class="stamp">—</span>')+'</div></td></tr>'
+ }).join('')
+}
+
+async function loadUsers(){
+ if(!canManage)return
+ try{
+  const data=await call('/admin/api/users')
+  users=data.users||[]
+  renderUsers()
+ }catch(error){
+  if(error.message!=='forbidden'&&error.message!=='unauthorized')$('#users-count').textContent='名单加载失败'
+ }
+}
+
+async function changeUser(userId,action,target){
+ const prompts={approve:'确认通过「'+target.username+'」的注册申请？',disable:'确认停用「'+target.username+'」？停用后其登录会立即失效。',enable:'确认重新启用「'+target.username+'」？'}
+ if(!confirm(prompts[action]||'确认执行该操作？'))return
+ try{
+  await call('/admin/api/users/'+userId,{method:'POST',body:JSON.stringify({action})})
+  await loadUsers()
+ }catch(error){
+  if(error.message==='unauthorized')return
+  alert(error.message==='forbidden'?'没有权限执行该操作。':error.message)
+  await loadUsers()
+ }
+}
+
 async function load(){
  $('#updated').textContent='正在更新…'
  try{
@@ -410,9 +469,33 @@ async function load(){
   renderRecent()
   renderKb()
   $('#updated').textContent='更新于 '+new Date().toLocaleTimeString('zh-CN',{hour12:false})
+  if(canManage)loadUsers()
  }catch(error){
   $('#updated').textContent=error.message==='forbidden'?'需要访问口令':'数据加载失败'
  }
+}
+
+async function boot(){
+ try{
+  const me=await fetch('/auth/me',{cache:'no-store'}).then(response=>response.json())
+  currentUser=me.user||null
+  tokenMode=!!me.token_mode
+  canManage=Boolean(currentUser?currentUser.role==='admin':tokenMode)
+  if(!currentUser&&!tokenMode){location.href='/login.html';return}
+  if(currentUser){
+   const roleLabel=currentUser.role==='admin'?'管理员':'运营成员'
+   $('#who-name').textContent=currentUser.username
+   $('#who-role').textContent=' · '+roleLabel
+   $('#who').title=currentUser.username+'（'+roleLabel+'）'
+   $('#who').hidden=false
+   $('#logout').hidden=false
+  }
+  if(canManage){$('#nav-users').hidden=false;$('#users').hidden=false}
+ }catch{
+  $('#updated').textContent='无法连接服务'
+  return
+ }
+ load()
 }
 
 function init(){
@@ -442,6 +525,17 @@ function init(){
  $('#auth-input').addEventListener('keydown',event=>{
   if(event.key==='Enter')$('#auth-save').click()
  })
+ $('#logout').onclick=async()=>{
+  try{await fetch('/auth/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})}catch{}
+  location.href='/login.html'
+ }
+ $('#reloadUsers').onclick=loadUsers
+ $('#users-body').addEventListener('click',event=>{
+  const button=event.target.closest('button[data-user-action]')
+  if(!button)return
+  const target=users.find(user=>user.id===Number(button.dataset.userId))
+  if(target)changeUser(target.id,button.dataset.userAction,target)
+ })
  $$('header nav button').forEach(button=>{
   button.onclick=()=>{
    $$('header nav button').forEach(other=>other.setAttribute('aria-current',other===button?'page':'false'))
@@ -453,7 +547,7 @@ function init(){
   resizeTimer=setTimeout(()=>{drawCharts();drawFlows()},180)
  })
  syncNewForm()
- load()
+ boot()
 }
 
 init()

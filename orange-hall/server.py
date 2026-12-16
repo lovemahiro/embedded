@@ -7,6 +7,7 @@ from functools import lru_cache
 import hmac
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.cookies import SimpleCookie
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,7 @@ import socket
 from threading import Lock, Thread
 import time
 from urllib.parse import parse_qs, unquote, urlsplit
+import accounts
 import admin
 import kb
 import speech
@@ -28,6 +30,7 @@ PRESENCE = Path(os.environ.get("ORANGE_HALL_PRESENCE")
 TYPES = {".html":"text/html; charset=utf-8", ".css":"text/css; charset=utf-8",
          ".js":"text/javascript; charset=utf-8", ".svg":"image/svg+xml",
          ".json":"application/json; charset=utf-8"}
+SESSION_COOKIE = "hall_session"
 FILES = {"/"+p.name:(TYPES[p.suffix],p.read_bytes()) for p in PUBLIC.iterdir()
          if p.suffix in TYPES and p.is_file() and not p.is_symlink()}
 DATA = json.loads(FILES["/hall.json"][1])
@@ -45,6 +48,7 @@ tts_lock, asr_lock = Lock(), Lock()
 # Search index and question statistics. A missing database must not stop the desk.
 try:
     admin.init()
+    accounts.init()
 except Exception as ex:
     print("database", type(ex).__name__, "unavailable", flush=True)
 kb.build(DATA)
@@ -406,7 +410,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def reply(self, status, mime="text/plain", data=b""):
+    def reply(self, status, mime="text/plain", data=b"", headers=None):
         self.send_response(status)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(data)))
@@ -414,6 +418,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Permissions-Policy", "camera=(), microphone=(self)")
         self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        for name, value in (headers or ()):
+            self.send_header(name, value)
         self.end_headers()
         if self.command != "HEAD":
             try:
@@ -421,8 +427,8 @@ class Handler(BaseHTTPRequestHandler):
             except (BrokenPipeError, ConnectionResetError):
                 pass
 
-    def send_json(self, val):
-        self.reply(200, "application/json", json.dumps(val,ensure_ascii=False).encode())
+    def send_json(self, val, headers=None):
+        self.reply(200, "application/json", json.dumps(val,ensure_ascii=False).encode(), headers)
 
     def read_json(self, limit=8192):
         """Decode a JSON object body. None when the body is unusable."""
@@ -443,13 +449,63 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return value if isinstance(value, dict) else None
 
-    def authorized(self):
-        """ADMIN_TOKEN is optional; when set, X-Admin-Token must match it."""
+    def send_error_json(self, status, message):
+        self.reply(status, "application/json",
+                   json.dumps({"ok": False, "error": message}, ensure_ascii=False).encode())
+
+    def redirect(self, location):
+        self.reply(302, "text/plain", b"", [("Location", location)])
+
+    def session_token(self):
+        raw = self.headers.get("Cookie") or ""
+        if not raw:
+            return ""
+        jar = SimpleCookie()
+        try:
+            jar.load(raw)
+        except Exception:
+            return ""
+        morsel = jar.get(SESSION_COOKIE)
+        return morsel.value if morsel else ""
+
+    def session_cookie(self, token, clear=False):
+        if clear:
+            return ("Set-Cookie", f"{SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0")
+        return ("Set-Cookie",
+                f"{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax;"
+                f" Max-Age={accounts.SESSION_DAYS * 86400}")
+
+    def current_user(self):
+        token = self.session_token()
+        return accounts.session_user(token) if token else None
+
+    def token_matches(self):
         token = os.environ.get("ADMIN_TOKEN")
         if not token:
-            return True
+            return False
         given = self.headers.get("X-Admin-Token") or ""
         return hmac.compare_digest(given.encode("utf-8"), token.encode("utf-8"))
+
+    def authorized(self):
+        """ADMIN_TOKEN header (when configured) or an active account session."""
+        if self.token_matches():
+            return True
+        return bool(self.current_user())
+
+    def is_admin(self):
+        """ADMIN_TOKEN token mode or an account whose role is administrator."""
+        if self.token_matches():
+            return True
+        user = self.current_user()
+        return bool(user and user.get("role") == "admin")
+
+    def same_origin(self):
+        """Reject cross-site browser writes; non-browser clients omit Origin."""
+        origin = self.headers.get("Origin")
+        if not origin:
+            return True
+        host = self.headers.get("Host") or ""
+        return origin in (f"http://{host}", f"https://{host}")
 
     def search_query(self, query, source="web", log=False):
         """Answer one retrieval request and optionally record it."""
@@ -580,8 +636,19 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urlsplit(self.path).path
+        if path == "/admin.html":
+            # With ADMIN_TOKEN configured the page keeps its legacy passphrase
+            # prompt; otherwise a signed-in account is required.
+            if not os.environ.get("ADMIN_TOKEN") and not self.current_user():
+                return self.redirect("/login.html")
+        elif path == "/login.html" and self.current_user():
+            return self.redirect("/admin.html")
         if path in FILES:
             return self.reply(200, *FILES[path])
+        if path == "/auth/me":
+            return self.send_json({"user": self.current_user(),
+                                   "token_mode": bool(os.environ.get("ADMIN_TOKEN")),
+                                   "needs_setup": not accounts.has_users()})
         if path == "/health":
             return self.send_json({"places":len(DATA["places"]),"faq":len(DATA["faq"]),
                                    "asr_engine":getattr(engines.get("final"),"name","vosk"),
@@ -634,6 +701,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"items":admin.kb_list()})
             except Exception:
                 return self.reply(503)
+        if path == "/admin/api/users":
+            if not self.is_admin():
+                return self.reply(403)
+            try:
+                return self.send_json({"users": accounts.list_users()})
+            except Exception:
+                return self.reply(503)
         if path.startswith("/voice/"):
             key = path[7:]
             generated = answer_voice(key=key) if key.startswith("reply-") else None
@@ -652,8 +726,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path).path
+        if path in ("/auth/login", "/auth/register", "/auth/logout"):
+            return self.handle_auth(path)
         if path == "/tickets/interpret":
-            if not os.environ.get("ADMIN_TOKEN"):
+            if not os.environ.get("ADMIN_TOKEN") and not accounts.has_users():
                 return self.reply(503)
             if self.headers.get_content_type() != "application/json":
                 return self.reply(415)
@@ -679,6 +755,25 @@ class Handler(BaseHTTPRequestHandler):
             return self.ask(payload.get("q",""), True)
         if path.startswith("/flow/") and path.endswith("/event"):
             return self.flow_event(unquote(path[6:-6]))
+        if path.startswith("/admin/api/users/"):
+            if not self.same_origin() or not self.is_admin():
+                return self.reply(403)
+            try:
+                user_id = int(path[len("/admin/api/users/"):])
+            except ValueError:
+                return self.reply(404)
+            payload = self.read_json(4096)
+            if payload is None:
+                return self.reply(400)
+            actor = self.current_user()
+            try:
+                updated = accounts.update_user(user_id, str(payload.get("action") or ""),
+                                               actor["id"] if actor else None)
+            except accounts.AuthError as error:
+                return self.send_error_json(error.status, str(error))
+            except Exception:
+                return self.reply(503)
+            return self.send_json({"ok": True, "user": updated})
         if path == "/admin/api/kb":
             if not self.authorized():
                 return self.reply(403)
@@ -741,6 +836,34 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             asr_lock.release()
         self.send_json(result)
+
+    def handle_auth(self, path):
+        """Registration, sign-in and sign-out. Cookies carry the session."""
+        if not self.same_origin():
+            return self.reply(403)
+        if path == "/auth/logout":
+            accounts.logout(self.session_token())
+            return self.send_json({"ok": True}, [self.session_cookie("", clear=True)])
+        payload = self.read_json(4096)
+        if payload is None:
+            return self.reply(400)
+        try:
+            if path == "/auth/register":
+                result = accounts.register(payload.get("username"), payload.get("password"))
+                if result["first"]:
+                    # The first account is an active administrator: sign in at once.
+                    return self.send_json(
+                        {"ok": True, "user": result["user"], "redirect": "/admin.html"},
+                        [self.session_cookie(result["token"])])
+                return self.send_json({"ok": True, "user": result["user"], "pending": True})
+            result = accounts.login(payload.get("username"), payload.get("password"))
+            return self.send_json(
+                {"ok": True, "user": result["user"], "redirect": "/admin.html"},
+                [self.session_cookie(result["token"])])
+        except accounts.AuthError as error:
+            return self.send_error_json(error.status, str(error))
+        except Exception:
+            return self.reply(503)
 
     def do_DELETE(self):
         prefix = "/admin/api/kb/"

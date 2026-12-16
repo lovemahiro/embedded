@@ -2,7 +2,7 @@
 body.admin{display:block;height:auto;min-height:100vh;padding-bottom:clamp(12px,2vh,24px);background:#f2f5f9;overflow:auto}
 body.admin header{position:sticky;top:0;z-index:4;box-shadow:0 2px 14px #31476c0f}
 body.admin nav{gap:clamp(14px,2.4vw,44px)}
-.tools-link{display:inline-flex;align-items:center;gap:6px;font-size:.88rem;font-weight:600;color:#4b6078;text-decoration:none;min-height:40px;padding:0 .5em;border-radius:10px}
+.tools-link{display:inline-flex;align-items:center;gap:6px;font-size:.88rem;font-weight:600;color:#4b6078;text-decoration:none;min-height:40px;padding:0 .5em;border-radius:10px;white-space:nowrap;flex-shrink:0}
 .tools-link:hover{color:var(--deep);background:#fff1e9}
 .tools-link svg{width:1.15em;height:1.15em}
 
@@ -111,3 +111,17 @@ footer{display:flex;align-items:center;justify-content:space-between;width:93.6%
 #queue input{width:min(100%,440px);margin-right:14px}
 #queue button{min-height:44px;margin-right:8px}
 @media(min-width:801px) and (max-width:1250px){body.admin nav{display:none}}
+
+/* Account menu and member review */
+body.admin nav{gap:clamp(12px,1.8vw,36px)}
+body.admin .tools{display:flex;align-items:center;gap:8px}
+.who{font-size:.84rem;font-weight:650;color:#33465e;white-space:nowrap}
+body.admin .tools .authout{width:auto;height:auto;min-height:38px;padding:0 .7em;border-radius:10px;background:#f3f6fa;color:#4b6078;font-size:.84rem;font-weight:600;white-space:nowrap;flex-shrink:0}
+body.admin .tools .authout:hover{color:var(--deep);background:#fff1e9}
+.authbox .authalt{margin:12px 0 0;font-size:.82rem}
+.authalt a{color:var(--deep);font-weight:600}
+.wait{color:#7a5a12;background:#fff1c9;border-radius:7px;padding:1px 7px;font-size:.8rem}
+.usertable td:nth-child(1){font-weight:650}
+.usertable td:nth-child(3),.usertable td:nth-child(4){white-space:nowrap}
+@media(max-width:1500px){#who-role{display:none}}
+@media(max-width:1340px){.who{display:none}}

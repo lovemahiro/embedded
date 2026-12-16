@@ -61,7 +61,7 @@ Environment=HALL_MIC_SOURCE=替换为麦克风输入源名称
 
 - 问答检索：前台输入的问题先交给服务端 BM25 检索（`kb.py`，对 hall.json 的 20 个点位与 30 条事项建索引，中文按单字加相邻两字切分，零第三方依赖）。前台优先使用 `guide.js` 的本地词组规则，**本地没有结论时**才采用 `/search` 的检索结果作兜底，因此服务未重启、模型未加载时前台体验不变。检索之后还可以交给本地模型生成一句口语化回答，见「本地大模型问答」。
 - 统计与改写：每次前台提问写入 `~/.local/share/orange-hall/interactions.db`，只存问题文本、命中条目和是否命中。后台修改知识库写入同一数据库的 `kb_overrides` 表，保存后立即重建检索索引，无需重启服务；点「还原」删除改动，条目回落为 hall.json 的原始内容。
-- 配置：数据库位置用 `ORANGE_HALL_DB=/某个路径/interactions.db` 环境变量覆盖；后台口令由环境变量 `ADMIN_TOKEN` 控制，实际取值放在 `~/.config/orange-hall/admin.env`（权限 600），由 `~/.config/systemd/user/orange-hall.service.d/admin-auth.conf` 的 `EnvironmentFile=` 注入 —— **口令不写进 unit，也不进仓库**。设置后 `/admin/api/*` 必须带 `X-Admin-Token`，否则 403；页面会提示输入一次，存在 `sessionStorage`。不设置则关闭工单业务，其他模块不校验（仅限课堂受信局域网）。
+- 配置：数据库位置用 `ORANGE_HALL_DB=/某个路径/interactions.db` 环境变量覆盖；账号与会话也存在这个数据库的 `users`、`sessions` 表中。后台使用账号注册登录，未登录访问 `/admin.html` 会跳转到 `/login.html`；首次使用注册的第一个账号自动成为管理员。旧的 `ADMIN_TOKEN` 口令通道作为可选兼容方式保留，详见「后台账号与登录」。
 - 图表是 canvas 手绘的，没有引入图表库；CSP 为 `default-src 'self'`，因此页面不引用外部脚本、也不写内联脚本。
 - 新增或替换 public 下的静态文件后必须重启服务：`systemctl --user restart orange-hall.service`。服务在启动时一次性读取 public 目录。
 
@@ -111,9 +111,21 @@ curl -fsS http://127.0.0.1:8088/health
 - 自测：`curl -s -X POST 127.0.0.1:8088/ask -d '{"q":"校园卡丢了怎么办"}' -H 'Content-Type: application/json'` 应得到 `mode:"llm"`；把 `ORANGE_HALL_LLM` 指到 `http://127.0.0.1:9` 重启后应得到 `mode:"fallback"` 且 HTTP 200。
 
 
-## 后台口令
+## 后台账号与登录
 
-口令由环境变量 `ADMIN_TOKEN` 控制，取值放在**仓库之外**的独立文件里。三个位置各管一件事：
+后台使用站内账号。未登录访问 `/admin.html` 会自动跳转到 `/login.html`，该页有「登录 / 注册」两个标签。
+
+- **首次使用**：数据库里还没有账号时，注册页默认打开并提示首次设置；第一个注册的账号自动成为管理员（`active`）并立即登录。
+- **后续注册**：新账号是「运营成员」（`staff`），状态为「待审核」（`pending`），此时登录会被拒绝并提示等待审核。管理员在看板顶部「成员」区点击「通过审核」后才能登录。
+- **成员管理**：管理员可停用或重新启用账号；停用会立即撤销该账号的全部登录会话。管理员不能停用自己，系统至少保留一个可用管理员。非管理员访问 `/admin/api/users` 返回 403，页面也不显示「成员」区。
+- **登录态**：登录成功后下发 `hall_session` Cookie（`HttpOnly; SameSite=Lax; Path=/`，有效期 7 天）；服务端 `sessions` 表仅保存会话令牌的 SHA-256。点击右上角「退出登录」或调用 `/auth/logout` 即删除会话。
+- **密码与会话存储**：`users` 表保存用户名、角色、状态与密码摘要；密码使用 PBKDF2-HMAC-SHA256、240000 次迭代与 16 字节随机盐，不保存明文，也不写日志。同一用户名连续 5 次密码错误后锁定 60 秒（429）。
+- **接口**：`GET /auth/me`、`POST /auth/register`、`POST /auth/login`、`POST /auth/logout`；管理员专用 `GET /admin/api/users` 与 `POST /admin/api/users/<id>`（请求体 `{"action":"approve"|"disable"|"enable"}`）。账号与统计共用 `ORANGE_HALL_DB` 指向的 SQLite 数据库。页面写接口与 `/auth/*` 还会校验 `Origin`，拒绝跨站写入。
+- **工单启用**：数据库中已有账号（或设置了 `ADMIN_TOKEN`）即启用工单；两者都没有时 `/tickets/*` 返回 503。
+
+### 兼容口令（可选）
+
+原有 `ADMIN_TOKEN` 通道继续保留，适合不便注册账号的旧部署或应急使用：设置后页面仍可输入口令，也可以带 `X-Admin-Token` 请求头访问；它与账号会话并行有效。此时未登录访问 `/admin.html` 不会跳转，而是显示口令弹窗（弹窗内也提供「使用账号登录」链接）。取值仍放在**仓库之外**的独立文件里。
 
 | 位置 | 作用 | 权限 |
 | --- | --- | --- |
@@ -123,7 +135,7 @@ curl -fsS http://127.0.0.1:8088/health
 
 `EnvironmentFile` 注入的变量会覆盖 unit 里的 `Environment=`，所以把口令写回 unit 不只是多余，还会让人搞不清哪个值在生效。
 
-设置之后，`/admin/api/*` 必须带 `X-Admin-Token` 请求头：缺失或不正确都返回 403，`admin.html` 会弹出输入框，输入一次后存在 `sessionStorage`。`/search`、`/ask`、`/voice/*` 和首页都不需要口令。不设置 `ADMIN_TOKEN` 则关闭工单业务，其他模块不校验，只适合课堂受信局域网。
+设置之后，`/admin/api/*` 与工单管理接口可带 `X-Admin-Token` 请求头，也可使用已登录账号的会话 Cookie；`/search`、`/ask`、`/voice/*` 和首页都不需要登录或口令。管理员角色说明与账号接口不依赖口令。
 
 轮换口令：改文件后重启服务即可，不必动 unit。
 
@@ -182,9 +194,9 @@ systemctl --user enable --now orange-hall.service
 - public/hall.json 包含三个分类、20 项服务、30 条办事指南。仅由可信开发者维护，纯文本字段不填 HTML。修改后重启服务并刷新网页。
 - 办事口径来源（2026-12-15 依武汉理工大学官方公开网站整理）：本科生院 jwc.whut.edu.cn（休复学、成绩单、在读证明、缓考、选课与课表）；网络信息中心 nic.whut.edu.cn（校园卡挂失／解挂／补办、校园网接入、统一身份认证密码重置）；校园缴费平台 cwsf.whut.edu.cn 与财务处（学费缴纳、电子票据）；就业信息网 scc.whut.edu.cn（网上签约、职业发展咨询室）；图书馆 lib.whut.edu.cn（图书借阅管理办法）；心理健康教育中心 stuplaza.whut.edu.cn（心理咨询预约指南）；迎新网 welcome.whut.edu.cn（新生报到、绿色通道）；保卫处 bwc.whut.edu.cn（入校与来访邀约）；学生工作部（学生证补办、宿舍调整、资助与助学贷款）。以上为公开网页口径，可能与最新通知有差异，以学校官方发布为准。
 - `public/guide.js` 负责本地词组匹配，`public/directory.js` 负责分类搜索与校方链接。`public/campus.js` 将部分服务关联到校园地标。服务编号仅供后台关联知识库、工单和语音使用。维护服务时请保留已有编号和事项顺序。
-- kb.py 是零依赖的 BM25 检索（k1=1.5、b=0.75），admin.py 负责 SQLite 统计与知识库改写，两者都只用 Python 标准库。检索在查询侧先剔除「什么／哪里／怎么办」这类疑问词，整句原样命中与窗口编号命中另有加权，避免小语料把疑问句当成主题。server.py 新增 `/catalog`、`/search`、`/ask`、`/admin/api/stats`、`/admin/api/kb` 与 `DELETE /admin/api/kb/<id>`；/health 追加 kb 索引条数、db 状态、presence 与 llm。
+- kb.py 是零依赖的 BM25 检索（k1=1.5、b=0.75），admin.py 负责 SQLite 统计与知识库改写，accounts.py 负责账号、会话与成员审核，都只用 Python 标准库。检索在查询侧先剔除「什么／哪里／怎么办」这类疑问词，整句原样命中与窗口编号命中另有加权，避免小语料把疑问句当成主题。server.py 新增 `/catalog`、`/search`、`/ask`、`/admin/api/stats`、`/admin/api/kb`、`DELETE /admin/api/kb/<id>`、`/auth/me`、`/auth/register`、`/auth/login`、`/auth/logout` 与 `/admin/api/users`；/health 追加 kb 索引条数、db 状态、presence 与 llm。
 - public/llm.js 增强咨询回答，public/dialogue.js 负责表单追问、播报和模型字段建议。
-- public/admin.html、admin.css、admin.js 是运营看板，复用 public/style.css 的配色变量。后台不做用户体系，口令只在设置了 ADMIN_TOKEN 时校验。
+- public/admin.html、admin.css、admin.js 是运营看板，复用 public/style.css 的配色变量；public/login.html、login.js、auth.css 是登录注册页。后台账号体系见「后台账号与登录」：首个账号为管理员，后续注册需管理员审核；可选的口令弹窗仅用于兼容 `ADMIN_TOKEN`。
 - public/voice.js 负责按需录音、转换采样率及回放。server.py 提供静态文件与限定范围的语音接口，speech.py 管理推理。无匹配时引导人工咨询。可识别部分追问，无法自由回答任意问题。
 - 实测覆盖五种浏览器尺寸、服务目录点选、检索、追问、未知问题、模拟录音及朗读请求。真人普通话准确率、现场播放品质、性能指标和长时间稳定性仍需单独验收。
 
@@ -207,11 +219,11 @@ systemctl --user enable --now orange-hall.service
 
 ## 线上办理（课程演示）
 
-使用私有 HTTPS 入口或本机首页。必须设置 ADMIN_TOKEN 才能启用工单。数据库沿用 ORANGE_HALL_DB，应用启动时自动建表。只使用虚构资料，无校方业务接口。不要把后台或工单接口加入公网访客服务。
+使用私有 HTTPS 入口或本机首页。注册了账号或设置了 ADMIN_TOKEN 即启用工单。数据库沿用 ORANGE_HALL_DB，应用启动时自动建表。只使用虚构资料，无校方业务接口。不要把后台或工单接口加入公网访客服务。
 
 1. 点麦克风说「三号楼五零二室空调不制冷，帮我报修」「我在图书馆捡到一把蓝色雨伞」「预约明天上午十点去校园卡窗口补办」。也可以先点业务入口，再分次说。语音识别沿用现有模型，浏览器优先解析常用表达，疑难字段通过板端模型提取。核对缺失或有误的内容，点确认提交。
 2. 保存查询码。系统只存其摘要和申请资料、办理记录。持码可查详情及在可取消状态撤销申请，勿分享。点结束办理清屏。演示数据会持续保存在板上。
-3. 工作人员在 admin.html 进入“业务办理”，刷新工单，展开详情并填写处理意见。受理后可办结或驳回。后台沿用同一管理口令，结束后关闭后台标签页。
+3. 工作人员用已审核通过的账号登录 `admin.html`（或沿用 `ADMIN_TOKEN` 口令）进入“业务办理”，刷新工单，展开详情并填写处理意见。受理后可办结或驳回。结束后点右上角「退出登录」并关闭后台标签页。
 4. 招领单受理后展示物品和地点。访客在“失物招领”展开招领公告，搜索后提交特征申请认领。工作人员核实后在认领单上办结，同时关闭原招领单。寻物单由工作人员核对后单独办结。
 5. 预约暂用北京时间今天起七天内的工作日，每窗口每天 9、10、11、14、15、16 点各一个名额，提交即占位，取消或驳回释放。此规则不代表学校实际开放时间。
 

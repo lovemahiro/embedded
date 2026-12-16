@@ -20,9 +20,11 @@ nav button[aria-current=page]{color:#e75b18}
 nav button[aria-current=page]:after{position:absolute;bottom:0;content:'';height:4px;background:var(--orange);left:0;right:0;border-radius:6px}
 .tools{gap:.6em}
 time{font-size:1.18rem;font-weight:650;letter-spacing:.02em;font-variant-numeric:tabular-nums;padding-right:1em;margin-right:.4em;border-right:1px solid #dce2ec}
-.tools button,#maptoggle,#route button{width:2.35rem;height:2.35rem;border-radius:12px;color:#4b5d75}
-.tools button{background:#f3f6fa}
-.tools button:hover,#maptoggle:hover,#route button:hover,.tools button[aria-pressed=true]{color:var(--deep);background:#fff1e9}
+.tools button,.tools a,#maptoggle,#route button{width:2.35rem;height:2.35rem;border-radius:12px;color:#4b5d75}
+.tools button,.tools a{background:#f3f6fa}
+.tools a{display:inline-flex;align-items:center;justify-content:center;text-decoration:none}
+.tools a svg{width:1.25em;height:1.25em}
+.tools button:hover,.tools a:hover,#maptoggle:hover,#route button:hover,.tools button[aria-pressed=true]{color:var(--deep);background:#fff1e9}
 main,footer{width:93.6%;max-width:1740px;margin:auto}
 main{flex:1;display:grid;grid-template-columns:minmax(0,39fr) minmax(0,61fr);grid-template-rows:minmax(0,1fr);gap:var(--gap);min-height:0;margin-top:clamp(16px,3.1vh,36px)}
 section{border-radius:24px;background:#fff;border:1px solid var(--edge);box-shadow:0 5px 24px #31476c06;overflow:hidden;position:relative;display:flex;flex-direction:column}
@@ -181,7 +183,7 @@ body.greet-wait header,body.greet-wait main,body.greet-wait footer{opacity:.16;f
 /* Touch displays: keep controls large even if the browser reports a short viewport. */
 @media (any-pointer:coarse){
  button{touch-action:manipulation}
- .tools button,#maptoggle,#route button,#zooms button,form button{min-width:46px;min-height:46px}
+ .tools button,.tools a,#maptoggle,#route button,#zooms button,form button{min-width:46px;min-height:46px}
  .popular button,.answerTop button,.who button,.listtitle button,.tabs button,.related button,.dest{min-height:46px}
  input{font-size:16px}
  #content,.list{overscroll-behavior-y:contain}
