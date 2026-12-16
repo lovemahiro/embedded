@@ -79,7 +79,9 @@ LOCATION_WORDS = ("在哪", "哪里", "哪儿", "怎么走", "怎么去", "去�
 _LOCK = threading.Lock()
 _BASE = {}                # original catalog loaded from hall.json
 _OVERRIDES = {}           # id -> {"type": str, "payload": dict}
-_OFFICES = []             # structured building-level offices from offices.json
+_OFFICES_BASE = []        # base building-level offices from offices.json
+_OFFICE_OVERRIDES = {}    # id -> cleaned office dict
+_OFFICES = []             # merged offices
 _OFFICE_DOCS = []         # BM25 index rows for offices
 _OFFICE_IDF = {}
 _OFFICE_AVGDL = 1.0
@@ -350,34 +352,54 @@ def _format_office(item):
     return "；".join(parts)
 
 
-def load_offices(document):
-    """Load and index public/offices.json for building-level and hybrid RAG."""
+def clean_office(entry):
+    """Normalize and validate one building-office record."""
+    if not isinstance(entry, dict):
+        return None
+    oid = str(entry.get("id") or "").strip()[:24]
+    office = str(entry.get("office") or "").strip()[:80]
+    building = str(entry.get("building") or "").strip()[:60]
+    if not oid or not office or not building:
+        return None
+    aliases = entry.get("aliases")
+    if isinstance(aliases, str):
+        aliases = [a.strip() for a in re.split(r"[,，、;；]+", aliases) if a.strip()]
+    elif not isinstance(aliases, list):
+        aliases = []
+    return {
+        "id": oid,
+        "area": str(entry.get("area") or "").strip()[:8],
+        "building_key": str(entry.get("building_key") or "").strip()[:24],
+        "building": building,
+        "floor_room": str(entry.get("floor_room") or "").strip()[:60],
+        "office": office,
+        "duties": str(entry.get("duties") or "").strip()[:300],
+        "materials": str(entry.get("materials") or "").strip()[:160],
+        "hours": str(entry.get("hours") or "").strip()[:120],
+        "phone": str(entry.get("phone") or "").strip()[:120],
+        "aliases": [str(a).strip()[:40] for a in aliases if str(a).strip()][:24],
+        "source": str(entry.get("source") or "").strip()[:80],
+    }
+
+
+def _rebuild_offices():
+    """Rebuild merged office list and BM25 index. Caller holds the lock."""
     global _OFFICES, _OFFICE_DOCS, _OFFICE_IDF, _OFFICE_AVGDL
-    raw = document.get("offices") if isinstance(document, dict) else []
-    cleaned = []
-    for entry in raw or []:
-        if not isinstance(entry, dict):
-            continue
-        oid = str(entry.get("id") or "").strip()[:24]
-        office = str(entry.get("office") or "").strip()[:80]
-        if not oid or not office:
-            continue
-        cleaned.append({
-            "id": oid,
-            "area": str(entry.get("area") or "").strip()[:8],
-            "building_key": str(entry.get("building_key") or "").strip()[:24],
-            "building": str(entry.get("building") or "").strip()[:60],
-            "floor_room": str(entry.get("floor_room") or "").strip()[:60],
-            "office": office,
-            "duties": str(entry.get("duties") or "").strip()[:300],
-            "materials": str(entry.get("materials") or "").strip()[:160],
-            "hours": str(entry.get("hours") or "").strip()[:120],
-            "phone": str(entry.get("phone") or "").strip()[:120],
-            "aliases": [str(a).strip()[:40] for a in (entry.get("aliases") or []) if str(a).strip()],
-            "source": str(entry.get("source") or "").strip()[:80],
-        })
+    merged, index = [], {}
+    for item in _OFFICES_BASE:
+        copy = dict(item, overridden=False)
+        index[copy["id"]] = copy
+        merged.append(copy)
+    for oid, override in _OFFICE_OVERRIDES.items():
+        if oid in index:
+            index[oid].update(override)
+            index[oid]["overridden"] = True
+        else:
+            copy = dict(override, overridden=True)
+            index[oid] = copy
+            merged.append(copy)
     docs, df = [], {}
-    for item in cleaned:
+    for item in merged:
         heading = f"{item['building']} {item['floor_room']} {item['office']}"
         body_parts = [item["duties"], item["materials"], item["hours"], item["phone"]] + item["aliases"]
         body = " ".join(p for p in body_parts if p)
@@ -403,10 +425,38 @@ def load_offices(document):
             "length": max(1, sum(tf.values())),
         })
     total = len(docs)
-    idf = {t: math.log((total - c + 0.5) / (c + 0.5) + 1.0) for t, c in df.items()}
-    avgdl = (sum(d["length"] for d in docs) / total) if total else 1.0
+    _OFFICES, _OFFICE_DOCS = merged, docs
+    _OFFICE_IDF = {t: math.log((total - c + 0.5) / (c + 0.5) + 1.0) for t, c in df.items()}
+    _OFFICE_AVGDL = (sum(d["length"] for d in docs) / total) if total else 1.0
+
+
+def load_offices(document):
+    """Load base offices from public/offices.json and rebuild index."""
+    global _OFFICES_BASE
+    raw = document.get("offices") if isinstance(document, dict) else []
+    cleaned = [c for c in (clean_office(e) for e in (raw or [])) if c is not None]
     with _LOCK:
-        _OFFICES, _OFFICE_DOCS, _OFFICE_IDF, _OFFICE_AVGDL = cleaned, docs, idf, avgdl
+        _OFFICES_BASE = cleaned
+        _rebuild_offices()
+
+
+def apply_office_overrides(overrides):
+    """Apply SQLite office overrides/additions and rebuild index."""
+    global _OFFICE_OVERRIDES
+    next_map = {}
+    for entry in overrides or []:
+        cleaned = clean_office(entry)
+        if cleaned is not None:
+            next_map[cleaned["id"]] = cleaned
+    with _LOCK:
+        _OFFICE_OVERRIDES = next_map
+        _rebuild_offices()
+
+
+def offices_list():
+    """Return a snapshot of all merged building offices."""
+    with _LOCK:
+        return [dict(item, aliases=list(item.get("aliases") or [])) for item in _OFFICES]
 
 
 def corpus_for_embeddings():
@@ -474,6 +524,18 @@ def _search_offices_locked(text, k=6):
             "score": round(scores[i], 3),
         })
     return out
+
+
+def search_offices(query, k=3):
+    """Public BM25 search over building offices only."""
+    text = " ".join(str(query or "").split())[:QUERY_LIMIT]
+    if not text:
+        return []
+    text = normalize(text)
+    if UNSUPPORTED.search(text):
+        return []
+    with _LOCK:
+        return _search_offices_locked(text, k=k)
 
 
 def retrieve_context(query, k=6, vector_hits=None):

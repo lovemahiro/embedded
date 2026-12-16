@@ -34,6 +34,36 @@ function renderRagMeta(replyEl,body){
  replyEl.append(box)
 }
 
+async function readEventStream(res,onMeta,onDelta){
+ const reader=res.body.getReader(),dec=new TextDecoder()
+ let buf='',finalBody=null
+ const handleFrame=frame=>{
+   let ev='message',data=''
+   for(const line of frame.split('\n')){
+     if(line.startsWith('event:'))ev=line.slice(6).trim()
+     else if(line.startsWith('data:'))data+=(data?'\n':'')+line.slice(5).trim()
+   }
+   if(!data)return
+   let obj
+   try{obj=JSON.parse(data)}catch{return}
+   if(ev==='meta')onMeta(obj)
+   else if(ev==='delta'&&obj.text)onDelta(obj.text)
+   else if(ev==='done')finalBody=obj
+ }
+ while(true){
+   const {value,done}=await reader.read()
+   if(done)break
+   buf+=dec.decode(value,{stream:true}).replace(/\r\n/g,'\n')
+   let cut
+   while((cut=buf.indexOf('\n\n'))>=0){
+     handleFrame(buf.slice(0,cut))
+     buf=buf.slice(cut+2)
+   }
+ }
+ if(buf.trim())handleFrame(buf)
+ return finalBody
+}
+
 async function enhance({q,expected,manual,history,onAnswer}){
  const replyEl=document.querySelector('.reply')
  const article=document.querySelector('.reply > p:first-child')
@@ -45,27 +75,57 @@ async function enhance({q,expected,manual,history,onAnswer}){
  pending?.abort()
  const control=new AbortController()
  pending=control
- const timer=setTimeout(()=>control.abort(),32000)
+ const timer=setTimeout(()=>control.abort(),34000)
  if(button)button.disabled=true
  if(read)read.disabled=true
- if(status)status.textContent='正在检索并生成回答，原文可直接查看'
+ if(status)status.textContent='正在检索并实时生成，原文可直接查看'
  else if(!expected){
    article.dataset.fallback=original
    article.textContent='正在检索校内办事处与知识库…'
  }
- let body
+ let body,streamed='',streamingShown=false
  try{
    const res=manual
      ?await fetch('ask?q='+encodeURIComponent(q),{signal:control.signal,cache:'no-store'})
      :await fetch('ask',{
-       method:'POST',signal:control.signal,headers:{'Content-Type':'application/json'},
-       body:JSON.stringify({q,source:'web',history:Array.isArray(history)?history:[]})
+       method:'POST',signal:control.signal,
+       headers:{'Content-Type':'application/json','Accept':'text/event-stream, application/json'},
+       body:JSON.stringify({q,source:'web',stream:true,history:Array.isArray(history)?history:[]})
      })
-   if(res.ok)body=await res.json()
+   if(res.ok){
+     const ctype=res.headers.get('content-type')||''
+     if(ctype.includes('text/event-stream')&&res.body){
+       body=await readEventStream(
+         res,
+         meta=>{
+           if(!article.isConnected)return
+           if(meta.building_key)window.hallMap?.showPoint?.(meta.building_key)
+           if(status)status.textContent='千问正在生成…'
+         },
+         chunk=>{
+           if(!article.isConnected)return
+           if(expected&&!streamingShown){
+             streamingShown=true
+             article.classList.add('streaming')
+             article.textContent=''
+           }else if(!expected&&!streamingShown){
+             streamingShown=true
+             article.classList.add('streaming')
+             article.textContent=''
+           }
+           streamed+=chunk
+           article.textContent=streamed
+         }
+       )
+     }else{
+       body=await res.json()
+     }
+   }
  }catch{
    // Keep the guide or fallback text on timeout or transport failure.
  }finally{
    clearTimeout(timer)
+   article.classList.remove('streaming')
    if(pending===control){
      pending=null
      if(read)read.disabled=false
@@ -78,6 +138,7 @@ async function enhance({q,expected,manual,history,onAnswer}){
  if(expected){
    if(!tools?.isConnected||document.querySelector('#brief')!==button)return
    if(body?.mode!=='llm'||!body.answer?.trim()||!body.voice||body.sources?.[0]?.id!==expected){
+     article.textContent=original
      status.textContent=body?.mode==='busy'?'千问忙碌，已保留原文':
        body?.mode==='catalog'?'请按指南原文办理':'未生成匹配的摘要，已保留原文'
      return

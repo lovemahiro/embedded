@@ -161,6 +161,60 @@ class Desk(unittest.TestCase):
             res = self.ask("实验室门禁权限怎么开通")
             self.assertEqual(res["mode"], "no-match")
 
+    def test_sse_stream_and_admin_offices_and_stats(self):
+        # 1. SSE streaming on POST /ask with Accept: text/event-stream
+        def fake_stream(messages, num_predict=280):
+            yield "立德楼1楼"
+            yield "是学生事务大厅，"
+            yield "2楼是心理健康教育中心。"
+        with patch.object(server, "llm_chat_stream", side_effect=fake_stream):
+            req = Request(
+                self.url + "/ask",
+                json.dumps({"q": "立德楼有哪些办事处？", "stream": True}).encode(),
+                {"Content-Type": "application/json", "Accept": "text/event-stream"},
+            )
+            with urlopen(req, timeout=5) as res:
+                self.assertIn("text/event-stream", res.headers.get("Content-Type", ""))
+                raw = res.read().decode("utf-8")
+        self.assertIn("event: meta", raw)
+        self.assertIn("event: delta", raw)
+        self.assertIn("event: done", raw)
+        done_line = [l for l in raw.splitlines() if l.startswith("data:")][-1][5:].strip()
+        done = json.loads(done_line)
+        self.assertEqual(done["mode"], "rag")
+        self.assertEqual(done["building_key"], "lide")
+        self.assertIn("心理健康教育中心", done["answer"])
+        self.assertTrue(done["voice"].startswith("reply-"))
+
+        # 2. Admin office batch import, live search, delete, and system/unanswered stats
+        item = {
+            "id": "OF99", "area": "jh", "building_key": "jh2", "building": "鉴二教学楼",
+            "floor_room": "1楼108室", "office": "测试创新实验室服务处",
+            "duties": "提供创客设备借用与测试指导", "hours": "工作日 9:00-17:00",
+            "phone": "027-87009999", "aliases": ["创客设备借用"]
+        }
+        req = Request(
+            self.url + "/admin/api/offices",
+            json.dumps({"items": [item]}).encode(),
+            {"Content-Type": "application/json"},
+        )
+        with urlopen(req, timeout=5) as res:
+            self.assertEqual(json.load(res)["saved"], 1)
+        with urlopen(self.url + "/offices", timeout=5) as res:
+            ids = [o["id"] for o in json.load(res)["offices"]]
+            self.assertIn("OF99", ids)
+        with patch.object(server, "llm_chat", side_effect=ConnectionRefusedError()):
+            found = self.ask("创客设备借用在哪里办")
+            self.assertEqual(found["building_key"], "jh2")
+            self.assertIn("108室", found["answer"])
+        with urlopen(Request(self.url + "/admin/api/offices/OF99", method="DELETE"), timeout=5) as res:
+            self.assertTrue(json.load(res)["ok"])
+        with urlopen(self.url + "/admin/api/stats", timeout=5) as res:
+            stats = json.load(res)
+            self.assertIn("unanswered", stats)
+            self.assertIn("system", stats)
+            self.assertEqual(stats["system"]["offices"], 20)
+
 
 if __name__=="__main__":
     unittest.main()

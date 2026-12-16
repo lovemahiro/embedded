@@ -57,6 +57,10 @@ try:
     kb.apply_overrides(admin.load_overrides())
 except Exception as ex:
     print("overrides", type(ex).__name__, "unavailable", flush=True)
+try:
+    kb.apply_office_overrides(admin.load_office_overrides())
+except Exception as ex:
+    print("office_overrides", type(ex).__name__, "unavailable", flush=True)
 
 
 # --- Guided flows (public/flows.json) ---------------------------------------
@@ -157,7 +161,7 @@ FLOW_STEPS = {flow["id"]: len(flow["steps"]) for flow in FLOWS}
 def setup():
     for name, factory in [("asr", speech.Recognizer), ("tts", speech.Voice),
                           ("captions", asr_plus.Captions),
-                          ("terms", lambda: asr_plus.CampusTerms(DATA)),
+                          ("terms", lambda: asr_plus.CampusTerms(DATA, kb.offices_list())),
                           ("final", lambda: asr_plus.Final(os.getenv("ORANGE_HALL_ASR", "sensevoice")))]:
         try:
             engines[name] = factory()
@@ -174,6 +178,46 @@ def setup_embed():
             print("embed ready", name, flush=True)
     except Exception as ex:
         print("embed", type(ex).__name__, "unavailable", flush=True)
+
+
+def rebuild_vectors_async():
+    if not embed.INDEX.available():
+        return
+    Thread(target=lambda: embed.INDEX.build(kb.corpus_for_embeddings()), daemon=True).start()
+
+
+def board_telemetry():
+    """Read Linux SoC temperature and memory usage safely (empty dict off-Linux)."""
+    info = {}
+    temps = []
+    try:
+        for p in Path("/sys/class/thermal").glob("thermal_zone*/temp"):
+            raw = p.read_text(encoding="utf-8").strip()
+            val = float(raw)
+            if val > 1000:
+                val /= 1000.0
+            if 5.0 <= val <= 120.0:
+                temps.append(val)
+        if temps:
+            info["temp_c"] = round(max(temps), 1)
+    except OSError:
+        pass
+    try:
+        mem = {}
+        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+            parts = line.split()
+            if len(parts) >= 2 and parts[0] in ("MemTotal:", "MemAvailable:"):
+                mem[parts[0][:-1]] = int(parts[1]) // 1024
+        total = mem.get("MemTotal", 0)
+        avail = mem.get("MemAvailable", 0)
+        if total > 0:
+            used = max(0, total - avail)
+            info["mem_used_mb"] = used
+            info["mem_total_mb"] = total
+            info["mem_pct"] = round(used * 100.0 / total, 1)
+    except OSError:
+        pass
+    return info
 
 
 @lru_cache(maxsize=12)
@@ -421,6 +465,88 @@ def _clean_reply(reply):
     return text
 
 
+def _http_stream_lines(base_url, path, payload, timeout, api_key=""):
+    scheme, host, port, full_path = llm_endpoint(path, base_url)
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = "Bearer " + api_key
+    conn_cls = http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
+    connection = conn_cls(host, port, timeout=LLM_CONNECT_TIMEOUT)
+    try:
+        connection.connect()
+        if connection.sock is not None:
+            connection.sock.settimeout(timeout)
+        connection.request("POST", full_path, body=body, headers=headers)
+        response = connection.getresponse()
+        if response.status != 200:
+            response.read(4096)
+            raise LlmStatus("model service replied %d" % response.status)
+        while True:
+            line = response.readline()
+            if not line:
+                break
+            yield line.decode("utf-8", errors="ignore").strip()
+    finally:
+        connection.close()
+
+
+def llm_chat_stream(messages, num_predict=LLM_MAX_TOKENS):
+    """Yield incremental content tokens from Ollama, llama.cpp, or OpenAI API."""
+    openai_style = LOCAL_CPP or OPENAI_API
+    payload = {"model": LLM_MODEL, "stream": True, "messages": messages}
+    if openai_style:
+        payload.update(temperature=0, max_tokens=int(num_predict))
+    else:
+        payload.update(think=False, keep_alive="30m",
+                       options={"temperature": 0.0, "num_predict": int(num_predict)})
+    read_timeout = min(LLM_TIMEOUT, 30)
+
+    def run_stream(base_url, path, body, is_openai, key=""):
+        for line in _http_stream_lines(base_url, path, body, read_timeout, key):
+            if not line:
+                continue
+            if is_openai:
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                obj = json.loads(data)
+                delta = ((obj.get("choices") or [{}])[0].get("delta") or {}).get("content") or ""
+                if delta:
+                    yield delta
+            else:
+                obj = json.loads(line)
+                delta = (obj.get("message") or {}).get("content") or ""
+                if delta:
+                    yield delta
+                if obj.get("done"):
+                    break
+
+    yielded = False
+    try:
+        for chunk in run_stream(LLM_URL, LLM_CHAT_PATH, payload, openai_style,
+                                LLM_API_KEY if OPENAI_API else ""):
+            yielded = True
+            yield chunk
+    except Exception:
+        if yielded or not LLM_FALLBACK_URL:
+            raise
+        fb_payload = {"model": LLM_FALLBACK_MODEL, "stream": True, "messages": messages,
+                      "temperature": 0, "max_tokens": min(180, int(num_predict))}
+        yield from run_stream(LLM_FALLBACK_URL, "/v1/chat/completions", fb_payload, True)
+
+
+def _verify_grounded(text, guide):
+    if not text or len(text) > LLM_ANSWER_LIMIT or "<think" in text.lower() or "</think>" in text.lower():
+        raise LlmEmpty("invalid summary")
+    for token in re.findall(r"[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+|\d+(?:[-:]\d+)*", text):
+        if token not in guide:
+            raise LlmEmpty("unverified detail")
+    return text
+
+
 def llm_answer(question, results, contexts=None, history=None):
     """One grounded answer over single or multi-document contexts."""
     prompt = llm_prompt(question, results, contexts)
@@ -431,16 +557,12 @@ def llm_answer(question, results, contexts=None, history=None):
     else:
         reply = llm_chat([{"role": "system", "content": LLM_SYSTEM}] + hist + [{"role": "user", "content": prompt}])
     text = _clean_reply(reply)
-    # Numeric details and web addresses must be traceable to the provided guide/office contexts.
     if contexts:
         guide = " ".join(ctx["summary"] for ctx in contexts)
     else:
         source = next(e["fields"] for e in kb.items() if e["id"] == results[0]["id"])
         guide = " ".join(str(source.get(k, "")) for k in ("title", "answer", "needs"))
-    for token in re.findall(r"[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+|\d+(?:[-:]\d+)*", text):
-        if token not in guide:
-            raise LlmEmpty("unverified detail")
-    return text
+    return _verify_grounded(text, guide)
 
 
 def llm_soft_guide(question, history=None):
@@ -596,6 +718,182 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             pass
 
+    def system_status(self):
+        pres = presence_state()
+        return {
+            "places": len(DATA["places"]),
+            "faq": len(DATA["faq"]),
+            "offices": kb.office_count(),
+            "kb": kb.count(),
+            "flows": len(FLOWS),
+            "db": admin.available(),
+            "admin_token": bool(os.environ.get("ADMIN_TOKEN")),
+            "embed": embed.INDEX.name(),
+            "embed_ready": embed.INDEX.ready(),
+            "llm": llm_ready(),
+            "llm_backend": LLM_BACKEND,
+            "llm_model": LLM_MODEL,
+            "llm_fallback": bool(LLM_FALLBACK_URL),
+            "asr_engine": getattr(engines.get("final"), "name", "vosk" if "asr" in engines else ""),
+            "asr": "asr" in engines or "final" in engines,
+            "captions": "captions" in engines,
+            "campus_terms": "terms" in engines,
+            "tts": "tts" in engines,
+            "presence": pres.get("available") is True,
+            "presence_backend": pres.get("backend") or "",
+            "presence_count": int(pres.get("count") or 0),
+            "telemetry": board_telemetry(),
+        }
+
+    def _sse_start(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+
+    def _sse_send(self, event, data):
+        frame = f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n".encode("utf-8")
+        try:
+            self.wfile.write(frame)
+            self.wfile.flush()
+            return True
+        except (BrokenPipeError, ConnectionResetError):
+            return False
+
+    def ask_stream(self, query, log=False, history=None):
+        """SSE streaming counterpart of ask() for typewriter rendering with Qwen3-8B."""
+        text = " ".join(str(query or "").split())[:200]
+        self._sse_start()
+        if not text:
+            self._sse_send("done", {"answer": None, "sources": [], "mode": "empty"})
+            return
+        match = next((e for e in kb.items() if e["type"] == "faq"
+                      and e["fields"]["title"] == text), None)
+        asking_offices = bool(not match and re.search(r"有哪些|有什么|哪几个|几楼|楼层|办事处|部门|办公室|科室|里面|分布|户政", text))
+        results = ([] if asking_offices else
+                   [{"id": match["id"], "type": "faq", "title": text,
+                     "place": match["fields"]["place"]}] if match else kb.search(text, 3))
+        if asking_offices and not kb.retrieve_context(text, k=4):
+            results = kb.search(text, 3)
+        elif results and not match and results[0].get("score", 0) < 12.0:
+            off_hits = kb.search_offices(text, k=2)
+            if off_hits and off_hits[0]["score"] >= max(12.0, results[0].get("score", 0) + 5.0):
+                results = []
+        top = results[0] if results else {}
+        sources = [{"id": r["id"], "type": r["type"], "title": r["title"]} for r in results]
+        started = time.monotonic()
+
+        def stream_llm(messages, num_predict, meta, verifier, on_fail):
+            if not llm_lock.acquire(timeout=LLM_LOCK_WAIT):
+                self._sse_send("done", on_fail("busy"))
+                return
+            self._sse_send("meta", meta)
+            buf = []
+            try:
+                for chunk in llm_chat_stream(messages, num_predict):
+                    buf.append(chunk)
+                    if not self._sse_send("delta", {"text": chunk}):
+                        return
+                full = " ".join("".join(buf).split())
+                verified = verifier(full)
+            except Exception as err:
+                self._sse_send("done", on_fail(llm_reason(err)))
+                return
+            finally:
+                llm_lock.release()
+            final = dict(meta, answer=verified, voice=answer_voice(verified[:180]), ms=elapsed_ms(started))
+            self.record(text, (meta.get("sources") or [{}])[0], True, log)
+            self._sse_send("done", final)
+
+        if not results:
+            vec_hits = embed.INDEX.search(text, k=6) if embed.INDEX.ready() else []
+            contexts = kb.retrieve_context(text, k=6, vector_hits=vec_hits)
+            if contexts:
+                ctx_sources = [{"id": c["id"], "type": c["type"], "title": c["title"]} for c in contexts[:5]]
+                building_key = next((c["building_key"] for c in contexts if c.get("building_key")), "")
+                guide = " ".join(c["summary"] for c in contexts)
+                prompt = llm_prompt(text, [], contexts)
+                hist = _history_messages(history)
+                msgs = (hist + [{"role": "user", "content": "仅据以下校园资料简述，120字以内，不添加猜测。\n" + prompt}]
+                        if LOCAL_CPP else [{"role": "system", "content": LLM_SYSTEM}] + hist + [{"role": "user", "content": prompt}])
+                def fail_office(_reason):
+                    fb = self._office_fallback_text(contexts)
+                    self.record(text, ctx_sources[0], True, log)
+                    return {"answer": fb, "sources": ctx_sources, "mode": "catalog",
+                            "building_key": building_key, "voice": answer_voice(fb[:180]),
+                            "ms": elapsed_ms(started)}
+                stream_llm(msgs, LLM_MAX_TOKENS,
+                           {"mode": "rag", "sources": ctx_sources, "building_key": building_key, "model": LLM_MODEL},
+                           lambda s: _verify_grounded(s, guide), fail_office)
+                return
+            if not kb.UNSUPPORTED.search(text) and CAMPUS_TOPIC.search(text):
+                hist = _history_messages(history)
+                msgs = [{"role": "system", "content": LLM_SOFT_SYSTEM}] + hist + [{"role": "user", "content": text}]
+                def verify_soft(s):
+                    if not s or len(s) > LLM_ANSWER_LIMIT or "<think" in s.lower():
+                        raise LlmEmpty("invalid soft")
+                    if re.search(r"027-\d+|\d{7,}|https?://|[a-z]+\.whut\.edu\.cn|\d+元", s):
+                        raise LlmEmpty("unverified detail")
+                    return s
+                def fail_soft(_reason):
+                    self.record(text, {}, False, log)
+                    return {"answer": None, "sources": [], "mode": "no-match", "ms": elapsed_ms(started)}
+                stream_llm(msgs, 180, {"mode": "guide", "sources": [], "model": LLM_MODEL}, verify_soft, fail_soft)
+                return
+            self.record(text, top, False, log)
+            self._sse_send("done", {"answer": None, "sources": [], "mode": "no-match"})
+            return
+
+        route = top["type"] == "place" and (
+            re.search(r"怎么走|路线|怎么去|位置|导航|在哪[里儿]?[？?]?$", text)
+            or text.upper() in (top["id"], top["title"]))
+        faq = next((r for r in results if r["type"] == "faq" and
+                    (top["type"] == "faq" or r["place"] == top["id"])), None)
+        if faq and not route:
+            results = [faq]
+            top = faq
+            sources = [r for r in sources if r["id"] == faq["id"]]
+        elif top["type"] == "place":
+            self.record(text, top, True, log)
+            self._sse_send("done", {"mode": "route", "answer": top["title"], "sources": sources[:1]})
+            return
+        materials = ASKS_MATERIALS.search(text)
+        if top["id"] in VERBATIM or materials:
+            fields = next((e["fields"] for e in kb.items() if e["id"] == top["id"]), {})
+            answer = fields.get("answer", "")
+            if materials and fields.get("needs"):
+                answer = "所需材料：" + fields["needs"] + "。" + answer
+            if answer:
+                self.record(text, top, True, log)
+                self._sse_send("done", {"mode": "catalog", "answer": answer, "sources": sources})
+                return
+        vec_hits = embed.INDEX.search(text, k=4) if embed.INDEX.ready() else []
+        extra_ctx = [c for c in kb.retrieve_context(text, k=4, vector_hits=vec_hits) if c["type"] == "office"][:2]
+        primary_fields = next((e["fields"] for e in kb.items() if e["id"] == top["id"]), {})
+        primary_ctx = {
+            "id": top["id"], "type": "faq", "title": top["title"], "building_key": "",
+            "summary": f"事项：{top['title']}。办理说明：{primary_fields.get('answer','')} 材料：{primary_fields.get('needs','')}。"
+        }
+        contexts = [primary_ctx] + extra_ctx
+        guide = " ".join(c["summary"] for c in contexts)
+        building_key = next((c["building_key"] for c in extra_ctx if c.get("building_key")), "")
+        prompt = llm_prompt(text, results, contexts)
+        hist = _history_messages(history)
+        msgs = (hist + [{"role": "user", "content": "仅据以下校园资料简述，120字以内，不添加猜测。\n" + prompt}]
+                if LOCAL_CPP else [{"role": "system", "content": LLM_SYSTEM}] + hist + [{"role": "user", "content": prompt}])
+        meta = {"mode": "llm", "sources": sources, "model": LLM_MODEL}
+        if building_key:
+            meta["building_key"] = building_key
+        def fail_faq(reason):
+            self.record(text, top, False, log)
+            mode = "busy" if reason == "busy" else "fallback"
+            out = {"answer": None, "sources": sources, "mode": mode, "ms": elapsed_ms(started)}
+            if mode == "fallback":
+                out["error"] = reason
+            return out
+        stream_llm(msgs, LLM_MAX_TOKENS, meta, lambda s: _verify_grounded(s, guide), fail_faq)
+
     def _office_fallback_text(self, contexts):
         offices = [c for c in contexts if c["type"] == "office"]
         if len(offices) == 1:
@@ -620,6 +918,10 @@ class Handler(BaseHTTPRequestHandler):
                      "place":match["fields"]["place"]}] if match else kb.search(text, 3))
         if asking_offices and not kb.retrieve_context(text, k=4):
             results = kb.search(text, 3)
+        elif results and not match and results[0].get("score", 0) < 12.0:
+            off_hits = kb.search_offices(text, k=2)
+            if off_hits and off_hits[0]["score"] >= max(12.0, results[0].get("score", 0) + 5.0):
+                results = []
         top = results[0] if results else {}
         sources = [{"id":r["id"], "type":r["type"], "title":r["title"]} for r in results]
         if not results:
@@ -771,6 +1073,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(presence_state())
         if path == "/catalog":
             return self.send_json(kb.catalog())
+        if path == "/offices":
+            return self.send_json({"offices": kb.offices_list()})
         if path == "/flow":
             # The list stays short: the front desk only needs a title to offer.
             return self.send_json({"flows":FLOW_LIST})
@@ -795,6 +1099,7 @@ class Handler(BaseHTTPRequestHandler):
                 top = admin.stats_top_queries(10)
                 hourly = admin.stats_hourly()
                 recent = admin.stats_recent(20)
+                unanswered = admin.stats_unanswered(10)
             except Exception:
                 return self.reply(503)
             try:
@@ -802,7 +1107,12 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 flows = {"flows":[]}  # the flow panel degrades on its own
             return self.send_json({"overview":overview, "top":top, "hourly":hourly,
-                                   "recent":recent, "flows":flows})
+                                   "recent":recent, "unanswered":unanswered,
+                                   "flows":flows, "system":self.system_status()})
+        if path == "/admin/api/offices":
+            if not self.authorized():
+                return self.reply(403)
+            return self.send_json({"items": kb.offices_list()})
         if path == "/admin/api/kb":
             if not self.authorized():
                 return self.reply(403)
@@ -852,7 +1162,33 @@ class Handler(BaseHTTPRequestHandler):
             payload = self.read_json(8192)
             if payload is None:
                 return self.reply(400)
+            wants_stream = payload.get("stream") is True or "text/event-stream" in (self.headers.get("Accept") or "")
+            if wants_stream:
+                return self.ask_stream(payload.get("q", ""), True, payload.get("history"))
             return self.ask(payload.get("q",""), True, payload.get("history"))
+        if path == "/admin/api/offices":
+            if not self.authorized():
+                return self.reply(403)
+            payload = self.read_json(131072)
+            if payload is None:
+                return self.reply(400)
+            entries = payload.get("items") if isinstance(payload.get("items"), list) else [payload]
+            if not entries or len(entries) > 200:
+                return self.reply(400)
+            saved = 0
+            try:
+                for entry in entries:
+                    if kb.clean_office(entry) is None:
+                        continue
+                    admin.office_upsert(entry)
+                    saved += 1
+                if not saved:
+                    return self.reply(400)
+                kb.apply_office_overrides(admin.load_office_overrides())
+                rebuild_vectors_async()
+            except Exception:
+                return self.reply(503)
+            return self.send_json({"ok": True, "saved": saved, "total": kb.office_count()})
         if path.startswith("/flow/") and path.endswith("/event"):
             return self.flow_event(unquote(path[6:-6]))
         if path == "/admin/api/kb":
@@ -872,6 +1208,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 admin.kb_upsert(item_id, kind, clean)
                 kb.apply_overrides(admin.load_overrides())
+                rebuild_vectors_async()
             except Exception:
                 return self.reply(503)
             return self.send_json({"ok":True})
@@ -919,8 +1256,21 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(result)
 
     def do_DELETE(self):
-        prefix = "/admin/api/kb/"
         path = urlsplit(self.path).path
+        if path.startswith("/admin/api/offices/"):
+            if not self.authorized():
+                return self.reply(403)
+            oid = unquote(path[len("/admin/api/offices/"):])[:24]
+            if not oid or "/" in oid:
+                return self.reply(404)
+            try:
+                admin.office_delete(oid)
+                kb.apply_office_overrides(admin.load_office_overrides())
+                rebuild_vectors_async()
+            except Exception:
+                return self.reply(503)
+            return self.send_json({"ok": True})
+        prefix = "/admin/api/kb/"
         if not path.startswith(prefix):
             return self.reply(404)
         if not self.authorized():
@@ -931,6 +1281,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             admin.kb_delete(item_id)
             kb.apply_overrides(admin.load_overrides())
+            rebuild_vectors_async()
         except Exception:
             return self.reply(503)
         return self.send_json({"ok":True})

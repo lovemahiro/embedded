@@ -111,3 +111,24 @@ footer{display:flex;align-items:center;justify-content:space-between;width:93.6%
 #queue input{width:min(100%,440px);margin-right:14px}
 #queue button{min-height:44px;margin-right:8px}
 @media(min-width:801px) and (max-width:1250px){body.admin nav{display:none}}
+
+/* System health bar, unanswered closure, and building offices management */
+.sysbar{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px;padding-top:12px;border-top:1px dashed var(--edge)}
+.syspill{display:inline-flex;align-items:center;gap:6px;font-size:.8rem;font-weight:600;padding:5px 11px;border-radius:999px;background:#eef3f9;color:#41566e;font-variant-numeric:tabular-nums}
+.syspill i{width:8px;height:8px;border-radius:50%;background:#96a5b8;display:inline-block}
+.syspill.ok{background:#e2f6f0;color:#115e51}
+.syspill.ok i{background:#18a98a}
+.syspill.warn{background:#fff2e5;color:#a2430d}
+.syspill.warn i{background:#f58220}
+.missbox{margin-top:16px}
+.misshead{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;flex-wrap:wrap}
+.misshead h3{margin:0}
+.importbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.importbar h3{margin:0}
+.importops{display:flex;gap:8px;flex-wrap:wrap}
+.officetable td:first-child{width:88px;white-space:nowrap}
+.officetable td:nth-child(2){width:19%;min-width:130px}
+.officetable td:nth-child(4){width:22%;min-width:140px;font-size:.82rem;color:var(--muted)}
+.officetable td:last-child{width:88px;white-space:nowrap}
+.chip.office{background:#e2f5ec;color:#125e55}
+.off-sub{display:block;font-size:.8rem;color:var(--muted);margin-top:3px}

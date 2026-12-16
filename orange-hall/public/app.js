@@ -63,6 +63,7 @@ function fitKeyboard(){
 }
 let area='',currentPoint='',currentLink='',currentPlan=null,crossStage='arrive',shareOrigin=''
 let originKey=defaultOrigin.nh
+const officesByBuilding=new Map()
 const formatDist=m=>m>=1000?(m/1000).toFixed(1)+' 公里':m+' 米'
 const isLoopbackHost=h=>['127.0.0.1','localhost','::1'].includes(h)
 function getShareOrigin(){
@@ -178,8 +179,37 @@ function showPoint(key,keepStage=false){
  const stages=plan?.cross
    ?`<div class="stage-tabs" role="group" aria-label="跨校区路线分段"><button class="route-act" data-stage="depart" aria-pressed="${crossStage==='depart'}">① ${campuses[plan.depart.area].name}离校 (${plan.depart.meters}m)</button><button class="route-act" data-stage="arrive" aria-pressed="${crossStage==='arrive'}">③ ${campuses[plan.arrive.area].name}入校 (${plan.arrive.meters}m)</button></div>`
    :''
+ const bOffices=p?(officesByBuilding.get(p.key)||[]):[]
+ const officeBtn=bOffices.length?`<button class="route-act office-btn" data-action="show-offices" title="查看该楼内的办事处与部门">${icon('book')}<span>楼内办事处 (${bOffices.length})</span></button>`:''
  route.innerHTML=`<div class="pinbox">${icon('pin')}</div><div class="location"><b>${p?c.name+' · '+p.name:c.title}</b><p>${esc(routeNote)}</p>${stages}</div>
- <div class="route-ops">${p&&!plan?.same?'<button class="route-act" data-action="set-origin" title="设为当前出发起点">设为起点</button>':''}<button class="route-act" data-action="qr-map" title="手机扫码导航">${icon('qr')}<span>扫码导航</span></button><a class="amap" href="${link}" target="_blank" rel="noopener">高德地图 ↗</a>${p?'<button data-action="clear" aria-label="清除选中地点">'+icon('close')+'</button>':''}</div>`
+ <div class="route-ops">${officeBtn}${p&&!plan?.same?'<button class="route-act" data-action="set-origin" title="设为当前出发起点">设为起点</button>':''}<button class="route-act" data-action="qr-map" title="手机扫码导航">${icon('qr')}<span>扫码导航</span></button><a class="amap" href="${link}" target="_blank" rel="noopener">高德地图 ↗</a>${p?'<button data-action="clear" aria-label="清除选中地点">'+icon('close')+'</button>':''}</div>`
+}
+function openOfficesDialog(pointKey){
+ const p=pointFor(pointKey),dlg=$('#officeDialog')
+ if(!p||!dlg)return
+ const list=officesByBuilding.get(p.key)||[]
+ if(!list.length)return
+ const c=campuses[p.area]
+ $('#officeTitle').textContent=`${c.name} · ${p.name}（楼内办事处）`
+ $('#officeSub').textContent=`共收录 ${list.length} 个办事处 / 服务窗口`
+ $('#officeList').innerHTML=list.map(o=>`<article class="officecard">
+  <div class="officecard-head"><span class="floorchip">${esc(o.floor_room||'校内办公区')}</span><strong>${esc(o.office)}</strong>
+  <button type="button" class="office-ask" data-ask-office="${esc(o.building+'的'+o.office+'负责什么业务，怎么办理？')}">咨询小橙</button></div>
+  <p>${esc(o.duties)}</p>
+  <div class="officemeta">${o.hours?`<span>时间：${esc(o.hours)}</span>`:''}${o.phone?`<span>电话：${esc(o.phone)}</span>`:''}${o.materials?`<span>材料：${esc(o.materials)}</span>`:''}</div>
+ </article>`).join('')
+ $('#officeQr').onclick=()=>{
+   dlg.close()
+   const text=trimUtf8(`【${p.name}办事处】`+list.map(o=>`${o.floor_room}${o.office}${o.phone?'('+o.phone.split('/')[0].trim()+')':''}`).join('；'),255)
+   showQr({
+     title:`手机扫码 · ${p.name}办事处清单`,
+     subtitle:`共 ${list.length} 个部门/窗口`,
+     payload:text,
+     hint:'手机相机或微信扫码，即可离线直接查看该楼各层办事处与电话。',
+     copyText:text
+   })
+ }
+ if(!dlg.open)dlg.showModal()
 }
 function buildingFor(id){
  if(id==='C03')return pointFor(area==='mf'?'westlib':'lib')
@@ -443,7 +473,7 @@ function reset(){
  askId++
  cancelMic();stopSpeech();notice()
  input.value='';history=[];batch=0;active=null
- audioChosen=false;auto=false;audioState();openMap(false);$('#sources').close();$('#qrDialog')?.close();originKey=defaultOrigin.nh;syncOriginSelect();switchArea('jh');resetZoom();home()
+ audioChosen=false;auto=false;audioState();openMap(false);$('#sources').close();$('#qrDialog')?.close();$('#officeDialog')?.close();originKey=defaultOrigin.nh;syncOriginSelect();switchArea('jh');resetZoom();home()
  $('#prompt').close();idle=Date.now()
  window.scrollTo(0,0)
 }
@@ -451,6 +481,12 @@ function actions(e){
  const b=e.target.closest('button')
  if(!b||!data)return
  const d=b.dataset
+ if(d.askOffice){
+   $('#officeDialog')?.close()
+   openMap(false)
+   ask(d.askOffice)
+   return
+ }
  if(d.stage&&currentPlan?.cross){
    crossStage=d.stage
    showPoint(currentPoint,true)
@@ -478,6 +514,9 @@ function actions(e){
  case 'home':askId++;stopSpeech();cancelMic();notice();history=[];home();setRoute();break
  case 'shuffle':batch=(batch+1)%batches.length;suggestions();break
  case 'clear':switchArea(area);break
+ case 'show-offices':
+   if(currentPoint)openOfficesDialog(currentPoint)
+   break
  case 'set-origin':
    if(currentPoint&&pointFor(currentPoint)){
      originKey=currentPoint
@@ -531,6 +570,16 @@ async function init(){
  $('#references').onclick=()=>$('#sources').showModal()
  $('#closeSources').onclick=()=>$('#sources').close()
  $('#closeQr').onclick=()=>$('#qrDialog').close()
+ $('#closeOffices').onclick=()=>$('#officeDialog').close()
+ $('#closeOfficesTop').onclick=()=>$('#officeDialog').close()
+ fetch('offices',{cache:'no-store'}).then(r=>r.ok?r.json():fetch('offices.json').then(x=>x.ok?x.json():null)).then(doc=>{
+   for(const o of (doc?.offices||[])){
+     if(!o?.building_key)continue
+     if(!officesByBuilding.has(o.building_key))officesByBuilding.set(o.building_key,[])
+     officesByBuilding.get(o.building_key).push(o)
+   }
+   if(currentPoint)showPoint(currentPoint,true)
+ }).catch(()=>{})
  document.addEventListener('hall:qr',e=>{if(e.detail)showQr(e.detail)})
  $('#origin').onchange=e=>{
    originKey=e.target.value
@@ -606,13 +655,13 @@ async function init(){
    }
  })
  document.addEventListener('keydown',e=>{
-   if(e.key==='Escape'&&!$('#sources').open&&!$('#qrDialog').open)openMap(false)
+   if(e.key==='Escape'&&!$('#sources').open&&!$('#qrDialog').open&&!$('#officeDialog').open)openMap(false)
  })
  for(const type of ['pointerdown','keydown','input','wheel','touchmove'])document.addEventListener(type,()=>idle=Date.now(),{passive:true})
  $('#stay').onclick=()=>{$('#prompt').close();idle=Date.now()}
  $('#leave').onclick=reset
  setInterval(()=>{
-   if(!active&&!input.value&&!currentPoint&&area==='jh'&&!$('#sources').open&&!$('#qrDialog').open&&tab==='home'&&!auto&&!map.classList.contains('big'))return
+   if(!active&&!input.value&&!currentPoint&&area==='jh'&&!$('#sources').open&&!$('#qrDialog').open&&!$('#officeDialog').open&&tab==='home'&&!auto&&!map.classList.contains('big'))return
    if(Date.now()-idle>120000)reset()
    else if(Date.now()-idle>105000&&!$('#prompt').open)$('#prompt').showModal()
  },1000)

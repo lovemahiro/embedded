@@ -36,6 +36,11 @@ CREATE TABLE IF NOT EXISTS kb_overrides (
     payload TEXT NOT NULL,
     updated_ts TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS office_overrides (
+    id TEXT PRIMARY KEY,
+    payload TEXT NOT NULL,
+    updated_ts TEXT NOT NULL
+);
 """
 
 # Guided flow events. Kept apart from interactions so question statistics keep
@@ -171,6 +176,50 @@ def stats_recent(limit=20):
     return [{"id": row["id"], "ts": row["ts"], "query": row["query"],
              "matched_type": row["matched_type"] or "", "answered": bool(row["answered"])}
             for row in rows]
+
+
+def stats_unanswered(limit=10):
+    """Top frequent unanswered questions for closed-loop KB maintenance."""
+    rows = _rows(
+        "SELECT lower(trim(query)) AS query, COUNT(*) AS count, MAX(ts) AS last_ts"
+        " FROM interactions WHERE answered = 0 AND trim(query) <> ''"
+        " GROUP BY query ORDER BY count DESC, last_ts DESC LIMIT ?",
+        (max(1, int(limit)),),
+    )
+    return [{"query": row["query"], "count": int(row["count"] or 0), "last_ts": row["last_ts"] or ""}
+            for row in rows]
+
+
+def load_office_overrides():
+    """All stored custom/updated building offices from SQLite."""
+    out = []
+    for row in _rows("SELECT id, payload FROM office_overrides ORDER BY updated_ts, id"):
+        try:
+            payload = json.loads(row["payload"])
+        except (TypeError, ValueError):
+            continue
+        if isinstance(payload, dict):
+            payload["id"] = row["id"]
+            out.append(payload)
+    return out
+
+
+def office_upsert(entry):
+    """Insert or update one building office entry."""
+    clean = kb.clean_office(entry)
+    if clean is None:
+        raise ValueError("invalid office entry")
+    _write(
+        "INSERT INTO office_overrides(id, payload, updated_ts) VALUES(?, ?, ?)"
+        " ON CONFLICT(id) DO UPDATE SET payload=excluded.payload, updated_ts=excluded.updated_ts",
+        (clean["id"], json.dumps(clean, ensure_ascii=False), datetime.now().isoformat(timespec="seconds")),
+    )
+    return clean
+
+
+def office_delete(office_id):
+    """Delete one custom/override office entry."""
+    _write("DELETE FROM office_overrides WHERE id = ?", (str(office_id or "").strip()[:24],))
 
 
 def load_overrides():

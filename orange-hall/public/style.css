@@ -526,3 +526,27 @@ body.doing #map{display:none}
 .rag-badge.guide{background:#fff1e6;color:#a53c0c}
 .rag-sources{display:flex;flex-wrap:wrap;gap:6px}
 .rag-src{font-size:.78rem;color:#4a5e75;background:#f2f5f9;border:1px solid var(--edge);border-radius:8px;padding:.18em .55em}
+.reply p.streaming::after{content:'▍';display:inline-block;margin-left:2px;color:var(--orange);animation:blink .9s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+
+/* Building office directory dialog */
+#route .office-btn{background:#fff1e6;color:var(--deep);border:1px solid #ffd4b8}
+#route .office-btn:hover{background:#ffe2cd}
+#officeDialog{margin:auto;width:min(94vw,38rem);max-height:86vh;display:flex;flex-direction:column;padding:22px 24px 20px}
+#officeDialog:not([open]){display:none}
+.officehead{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;border-bottom:1px solid var(--edge);padding-bottom:12px}
+.officehead h2{font-size:1.15rem}
+.officehead p{margin:4px 0 0;font-size:.86rem;color:var(--muted)}
+.officehead button{width:2.2rem;height:2.2rem;border-radius:10px;background:#f3f6fa;margin:0;padding:0;color:#415673}
+.officelist{flex:1;overflow:auto;display:flex;flex-direction:column;gap:10px;margin:14px 0;padding-right:2px}
+.officecard{background:#f8fafd;border:1px solid var(--edge);border-radius:14px;padding:12px 14px;text-align:left}
+.officecard-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+.floorchip{background:#e4f5ef;color:#125e55;font-size:.78rem;font-weight:700;padding:.2em .6em;border-radius:8px}
+.officecard-head strong{font-size:.96rem;color:#202e45}
+.officecard .office-ask{margin:0 0 0 auto;background:#fff0e5;color:var(--deep);font-size:.8rem;font-weight:650;padding:.32em .72em;border-radius:9px;min-height:32px}
+.officecard .office-ask:hover{background:#ffdcc4}
+.officecard p{margin:0;font-size:.88rem;line-height:1.6;color:#2d3f55}
+.officemeta{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:8px;font-size:.8rem;color:var(--muted)}
+.officenote{margin:0 0 14px;font-size:.78rem;color:var(--muted);line-height:1.5}
+#officeDialog .qractions button{margin:0;padding:10px 16px;font-size:.88rem;font-weight:600;background:#eef3f9;color:#2c435e}
+#officeDialog .qractions #closeOffices{background:#c64512;color:#fff}

@@ -90,17 +90,30 @@ class Captions:
 
 class CampusTerms:
     """Only replace exact, unambiguous syllable matches, longest term first."""
-    def __init__(self, data):
+    def __init__(self, data, offices=None):
         runtime()
         from pypinyin import lazy_pinyin
         self.pinyin = lambda text: lazy_pinyin(text, errors=lambda s: list(s))
         terms = {"统一身份认证", "助学贷款", "成绩单", "心理咨询", "学生证", "新生报到",
-                 "校园网", "校园卡", "助学金", "三方协议", "打印成绩单"}
+                 "校园网", "校园卡", "助学金", "三方协议", "打印成绩单",
+                 "立德楼", "鉴主教学楼", "鉴一教学楼", "鉴二教学楼", "鉴三教学楼", "鉴四教学楼",
+                 "韵苑食堂", "雅苑食堂", "智苑食堂", "越苑食堂", "西院食堂",
+                 "南湖图书馆", "西院图书馆", "东院图书馆", "保卫处办公楼", "就业大楼",
+                 "第一行政楼", "研究生院", "东院校医院", "南湖医务室", "学生事务大厅",
+                 "本科生院", "网络信息中心", "户政室", "马房山", "博学广场", "伯乐山"}
         for place in data["places"]:
             terms.add(place["name"])
             terms.update(place.get("aliases", []))
         for faq in data["faq"]:
             terms.update(faq.get("aliases", []))
+        for off in (offices.get("offices", []) if isinstance(offices, dict) else (offices or [])):
+            if not isinstance(off, dict):
+                continue
+            for key in ("building", "office"):
+                val = str(off.get(key) or "").split("（")[0].strip()
+                if val:
+                    terms.add(val)
+            terms.update(off.get("aliases", []))
         index = {}
         for term in terms:
             if re.fullmatch("[一-龥]{3,10}", term):
@@ -123,7 +136,9 @@ class CampusTerms:
             ("退宿", "申请|办理|宿舍|住宿|寝室"), ("缓考", "申请|考试|课程"),
             ("借书", "图书|借阅"), ("预约", "心理咨询|简历指导"),
             ("盖章", "协议|证明|成绩单"), ("钱包", "捡到|拾到|招领"),
-            ("几点", "开门|关门|开放|下班|上班"))]
+            ("几点", "开门|关门|开放|下班|上班|营业"),
+            ("户政", "保卫处|户口|迁移|证明"),
+            ("立德", "楼|大厅|南湖|心理|招办"))]
 
     def fix(self, text):
         if not text:

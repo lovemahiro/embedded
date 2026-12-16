@@ -1,4 +1,5 @@
 import {icon} from './icons.js'
+import {campuses,points,pointFor} from './campus.js'
 
 const $=(selector,root=document)=>root.querySelector(selector)
 const $$=(selector,root=document)=>[...root.querySelectorAll(selector)]
@@ -8,7 +9,8 @@ const INK='#202e45',MUTED='#607087',EDGE='#e4eaf1',ACCENT='#f96721',SOFT='#ffe8d
 const FONT='12px "Microsoft YaHei","PingFang SC","WenQuanYi Zen Hei",sans-serif'
 
 let entries=[]
-let snapshot={overview:{},top:[],hourly:[],recent:[],flows:{flows:[]}}
+let officeItems=[]
+let snapshot={overview:{},top:[],hourly:[],recent:[],unanswered:[],flows:{flows:[]},system:null}
 let resizeTimer=0
 
 const token=()=>sessionStorage.getItem(TOKEN_KEY)||''
@@ -39,6 +41,37 @@ function overview(){
  $('#v-today').textContent=Number(data.today||0)
  $('#v-distinct').textContent=Number(data.distinct||0)
  $('#v-hit').textContent=total?Math.round(Number(data.hit_rate||0)*100)+'%':'—'
+ renderSystem()
+}
+
+function renderSystem(){
+ const bar=$('#system-bar')
+ const s=snapshot.system
+ if(!bar)return
+ if(!s){bar.innerHTML='';return}
+ const pill=(cls,label)=>`<span class="syspill ${cls}"><i></i>${esc(label)}</span>`
+ const items=[
+  pill(s.llm?'ok':'warn',`大模型 ${s.llm_model||'未配置'} · ${s.llm?'在线':'离线/降级'}${s.llm_fallback?'（含板端兜底）':''}`),
+  pill(s.embed_ready?'ok':s.embed?'warn':'',`向量 RAG · ${s.embed_ready?s.embed:'纯 BM25（未装模型）'}`),
+  pill(s.presence?'ok':'',`视觉感知 · ${s.presence?(s.presence_backend||'在线')+'（当前 '+s.presence_count+' 人）':'未连接'}`),
+  pill(s.asr?'ok':'',`语音识别 · ${s.asr?(s.asr_engine||'可用')+(s.captions?' + 实时字幕':''):'未加载'}`),
+  pill(s.tts?'ok':'',`语音合成 · ${s.tts?'就绪':'未加载'}`),
+  pill(s.admin_token?'ok':'warn',`工单口令 · ${s.admin_token?'已保护':'未配置'}`),
+  pill('ok',`知识规模 · ${s.places} 服务 / ${s.faq} 指南 / ${s.offices} 办事处`),
+ ]
+ const t=s.telemetry||{}
+ if(t.temp_c!==undefined)items.push(pill(t.temp_c>=75?'warn':'ok',`板端温度 ${t.temp_c}°C`))
+ if(t.mem_total_mb)items.push(pill(t.mem_pct>=85?'warn':'ok',`内存 ${(t.mem_used_mb/1024).toFixed(1)} / ${(t.mem_total_mb/1024).toFixed(1)} GB (${t.mem_pct}%)`))
+ bar.innerHTML=items.join('')
+}
+
+function renderUnanswered(){
+ const body=$('#miss-body')
+ if(!body)return
+ const rows=snapshot.unanswered||[]
+ body.innerHTML=rows.length
+  ?rows.map(r=>`<tr><td>${esc(r.query)}</td><td><b>${Number(r.count)||0}</b></td><td>${esc(stamp(r.last_ts))}</td><td><button class="small" data-adopt="${esc(r.query)}">一键录入</button></td></tr>`).join('')
+  :'<tr><td colspan="4" class="empty">暂无未命中问题，当前知识库覆盖良好。</td></tr>'
 }
 
 /* ---------- canvas charts, drawn by hand ---------- */
@@ -358,6 +391,137 @@ function syncNewForm(){
  $('#new-id').placeholder=faq?'留空自动编号':'如 A07'
 }
 
+/* ---------- building offices management & CSV/JSON batch import ---------- */
+
+function initBuildingSelect(){
+ const sel=$('#off-bkey')
+ if(!sel)return
+ sel.innerHTML=Object.entries(campuses).map(([area,c])=>
+  `<optgroup label="${esc(c.name)}校区">${points.filter(p=>p.area===area).map(p=>`<option value="${p.key}">${esc(c.name)} · ${esc(p.name)}</option>`).join('')}</optgroup>`
+ ).join('')
+}
+
+function flashOffice(message){
+ const note=$('#off-note')
+ if(!note)return
+ note.textContent=message
+ clearTimeout(flashOffice.timer)
+ flashOffice.timer=setTimeout(()=>{if(note.textContent===message)note.textContent=''},6000)
+}
+
+function nextOfficeId(){
+ let max=0
+ officeItems.forEach(item=>{
+  const v=Number(String(item.id||'').replace(/\D/g,''))
+  if(Number.isFinite(v)&&v>max)max=v
+ })
+ return 'OF'+String(max+1).padStart(2,'0')
+}
+
+function renderOffices(){
+ const body=$('#office-body')
+ if(!body)return
+ const term=($('#office-filter')?.value||'').trim().toLowerCase()
+ const list=officeItems.filter(o=>!term||JSON.stringify(o).toLowerCase().includes(term))
+ const changed=officeItems.filter(o=>o.overridden).length
+ $('#office-count').textContent=`${changed} 条自定义 / 共 ${officeItems.length} 条`
+ body.innerHTML=list.length?list.map(o=>`<tr data-oid="${esc(o.id)}" data-overridden="${o.overridden?'true':'false'}">
+  <td><span class="chip office">${esc(o.id)}</span>${o.overridden?'<span class="change">自定义</span>':''}</td>
+  <td><b>${esc(o.building)}</b><span class="off-sub">${esc(o.floor_room||'—')}</span></td>
+  <td><b>${esc(o.office)}</b><span class="off-sub">${esc(o.duties||'')}</span></td>
+  <td>${o.hours?`<div>${esc(o.hours)}</div>`:''}${o.phone?`<div>${esc(o.phone)}</div>`:''}</td>
+  <td>${o.overridden?'<button class="small" data-del-office>删除/还原</button>':'<span class="stamp">内置</span>'}</td>
+ </tr>`).join(''):'<tr><td colspan="5" class="empty">没有匹配的办事处条目。</td></tr>'
+}
+
+async function saveOffice(){
+ const bkey=$('#off-bkey').value
+ const p=pointFor(bkey)
+ const office=$('#off-name').value.trim()
+ if(!p||!office){flashOffice('请选择所属楼栋并填写办事处名称。');return}
+ const id=$('#off-id').value.trim().toUpperCase()||nextOfficeId()
+ const entry={
+  id, area:p.area, building_key:p.key, building:p.name,
+  floor_room:$('#off-floor').value.trim(),
+  office,
+  duties:$('#off-duties').value.trim(),
+  materials:$('#off-materials').value.trim(),
+  hours:$('#off-hours').value.trim(),
+  phone:$('#off-phone').value.trim(),
+  aliases:$('#off-aliases').value.split(/[,，、;；]+/).map(s=>s.trim()).filter(Boolean),
+  source:'admin-import'
+ }
+ try{
+  await call('/admin/api/offices',{method:'POST',body:JSON.stringify(entry)})
+  ;['#off-id','#off-floor','#off-name','#off-duties','#off-hours','#off-phone','#off-materials','#off-aliases'].forEach(s=>{$(s).value=''})
+  flashOffice(`已保存 ${id}（${p.name} · ${office}），BM25 与向量索引已重建。`)
+  await load()
+ }catch(err){
+  flashOffice(err.message==='forbidden'?'需要口令。':'保存失败，请检查必填字段。')
+ }
+}
+
+function parseCsv(text){
+ const rows=[]
+ let row=[],cur='',inQuotes=false
+ const s=text.replace(/^\uFEFF/,'').replace(/\r\n/g,'\n')
+ for(let i=0;i<s.length;i++){
+  const ch=s[i]
+  if(inQuotes){
+   if(ch==='"'&&s[i+1]==='"'){cur+='"';i++}
+   else if(ch==='"')inQuotes=false
+   else cur+=ch
+  }else if(ch==='"')inQuotes=true
+  else if(ch===','){row.push(cur.trim());cur=''}
+  else if(ch==='\n'){row.push(cur.trim());if(row.some(Boolean))rows.push(row);row=[];cur=''}
+  else cur+=ch
+ }
+ row.push(cur.trim())
+ if(row.some(Boolean))rows.push(row)
+ if(rows.length<2)return []
+ const headers=rows[0].map(h=>h.trim())
+ return rows.slice(1).map(cols=>{
+  const obj={}
+  headers.forEach((h,i)=>{obj[h]=cols[i]||''})
+  if(!obj.id)obj.id=nextOfficeId()
+  if(obj.building_key&&!obj.area){const pt=pointFor(obj.building_key);if(pt){obj.area=pt.area;if(!obj.building)obj.building=pt.name}}
+  return obj
+ })
+}
+
+async function importOfficeFile(file){
+ if(!file)return
+ try{
+  const text=await file.text()
+  let items=[]
+  if(file.name.toLowerCase().endsWith('.json')){
+   const parsed=JSON.parse(text)
+   items=Array.isArray(parsed)?parsed:(Array.isArray(parsed.offices)?parsed.offices:[parsed])
+  }else{
+   items=parseCsv(text)
+  }
+  let seq=Number(nextOfficeId().replace(/\D/g,''))||1
+  items=items.map(it=>({...it,id:String(it.id||'').trim()||'OF'+String(seq++).padStart(2,'0')}))
+  if(!items.length){flashOffice('文件中未解析出有效办事处记录。');return}
+  const res=await call('/admin/api/offices',{method:'POST',body:JSON.stringify({items})})
+  flashOffice(`成功导入 ${res.saved} 条办事处，当前共 ${res.total} 条，索引已重建。`)
+  await load()
+ }catch(err){
+  flashOffice(err.message==='forbidden'?'需要口令。':'导入失败：请确认 JSON 或 CSV 格式正确。')
+ }
+}
+
+function downloadCsvTemplate(){
+ const header='id,area,building_key,building,floor_room,office,duties,materials,hours,phone,aliases'
+ const sample='OF21,nh,lide,立德楼,4楼402室,示例办事处,负责示例咨询与材料审核,身份证、学生证,工作日 8:30—17:30,027-87650082,示例窗口、402'
+ const blob=new Blob(['\uFEFF'+header+'\n'+sample+'\n'],{type:'text/csv;charset=utf-8'})
+ const a=document.createElement('a')
+ a.href=URL.createObjectURL(blob)
+ a.download='whut-offices-template.csv'
+ a.click()
+ setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+}
+
 /* ---------- wiring ---------- */
 
 let cases=[]
@@ -399,14 +563,17 @@ $('#queue').onclick=async event=>{
 async function load(){
  $('#updated').textContent='正在更新…'
  try{
-  const [stats,board]=await Promise.all([call('/admin/api/stats'),call('/admin/api/kb')])
+  const [stats,board,off]=await Promise.all([call('/admin/api/stats'),call('/admin/api/kb'),call('/admin/api/offices')])
   await loadCases()
   snapshot=stats
   entries=(board.items||[]).slice()
+  officeItems=(off.items||[]).slice()
   $('#auth').hidden=true
   overview()
   drawCharts()
+  renderUnanswered()
   renderFlows()
+  renderOffices()
   renderRecent()
   renderKb()
   $('#updated').textContent='更新于 '+new Date().toLocaleTimeString('zh-CN',{hour12:false})
@@ -422,6 +589,32 @@ function init(){
  $('#kb-filter').oninput=()=>renderKb()
  $('#new-type').onchange=syncNewForm
  $('#new-save').onclick=addEntry
+ initBuildingSelect()
+ $('#office-filter').oninput=()=>renderOffices()
+ $('#off-save').onclick=saveOffice
+ $('#office-template').onclick=downloadCsvTemplate
+ $('#office-import').onclick=()=>$('#office-file').click()
+ $('#office-file').onchange=e=>{importOfficeFile(e.target.files?.[0]);e.target.value=''}
+ $('#office-body').addEventListener('click',async e=>{
+  if(!e.target.closest('[data-del-office]'))return
+  const row=e.target.closest('tr[data-oid]')
+  const id=row?.dataset.oid
+  if(!id||!confirm(`确认删除/还原办事处 ${id}？`))return
+  try{
+   await call('/admin/api/offices/'+encodeURIComponent(id),{method:'DELETE'})
+   flashOffice(`已删除/还原 ${id}，索引已重建。`)
+   await load()
+  }catch(err){flashOffice(err.message==='forbidden'?'需要口令。':'操作失败。')}
+ })
+ $('#miss-body').addEventListener('click',e=>{
+  const btn=e.target.closest('[data-adopt]')
+  if(!btn)return
+  $('#new-type').value='faq'
+  syncNewForm()
+  $('#new-title').value=btn.dataset.adopt
+  $('#kb').scrollIntoView({behavior:'smooth',block:'start'})
+  setTimeout(()=>$('#new-answer').focus(),260)
+ })
  $('#kb-body').addEventListener('click',event=>{
   const button=event.target.closest('button')
   const row=event.target.closest('tr[data-id]')
