@@ -301,15 +301,16 @@ except ValueError:
 LLM_PROBE_TIMEOUT = 2.0     # /health must stay fast, so the probe is short
 LLM_PROBE_TTL = 5.0 if LOCAL_CPP else 30.0
 LLM_LOCK_WAIT = 0.4         # keep interactive requests behind at most a short wait
-LLM_MAX_TOKENS = 280        # supports concise multi-office summaries (~150-220 chars)
-LLM_ANSWER_LIMIT = 360      # hard stop: a runaway reply cannot fill the desk
+LLM_MAX_TOKENS = 340        # supports complete building-level multi-office summaries
+LLM_ANSWER_LIMIT = 460      # hard stop: a runaway reply cannot fill the desk
 LLM_SYSTEM = ("你是武汉理工大学校园智能前台助手小橙。请严格根据给出的多条本地校园资料作答，"
-              "可综合多条资料列出具体楼栋、楼层房号、负责业务、所需材料与公开电话。"
-              "资料里没有的事实严禁编造；回答控制在 180 字以内，清晰自然，不要使用 markdown 符号。")
+              "若问整栋楼的办事处，请按楼层顺序列全资料中的主要办事处与楼层房号；若问具体业务，请说清办理方式、地点、材料与公开电话。"
+              "资料里没有的事实严禁编造；回答简洁清晰，控制在 240 字以内，不要使用 markdown 符号。")
 LLM_SOFT_SYSTEM = ("你是武汉理工大学校园前台助手小橙。当前本地知识库未收录该问题的具体细则。"
-                   "你必须先明确说明“本地资料暂未收录具体细则”，然后结合高校常规分工给出 1 至 2 条"
-                   "务实的排查或联系建议（例如联系学院辅导员、学院教学办或立德楼学生事务大厅）。"
-                   "严禁编造任何电话号码、房间号、网址或收费标准；不超过 110 字，不用 markdown。")
+                   "你必须先明确说明“本地资料暂未收录具体细则”，然后结合提问的具体场景给出针对性的对口部门与务实准备建议"
+                   "（例如体测免测找体育部与校医院开诊断证明、实验室门禁找导师与学院实验中心、学生社团关注校团委与社团招新、科研联系学院官网导师），"
+                   "不要千篇一律只说找辅导员。严禁编造任何电话号码、房间号、网址或收费标准；不超过 130 字，不用 markdown。")
+FOLLOWUP_RE = re.compile(r"它|这个|那个|那里|那儿|这儿|这里|刚才|上面|该部门|该办事处|那请问|那几点|那电话|那怎么|要带什么|需要什么材料|在几楼|几点上班|几点开门|电话多少|电话是多少")
 CAMPUS_TOPIC = re.compile(
     r"武理|理工|校园|学校|学院|教务|选课|学分|挂科|补考|缓考|重修|论文|答辩|查重|毕设|毕业|保研|考研|"
     r"导师|实验|实验室|门禁|社团|竞赛|大创|奖学金|助学金|评优|综测|体测|四六级|军训|宿舍|寝室|宿管|"
@@ -346,7 +347,8 @@ def llm_prompt(question, results, contexts=None):
     """Build multi-document grounded prompt from primary result and related offices."""
     blocks = []
     if contexts:
-        for idx, ctx in enumerate(contexts[:6], 1):
+        limit = 10 if len(contexts) > 6 else 6
+        for idx, ctx in enumerate(contexts[:limit], 1):
             blocks.append(f"[{idx}] {ctx['summary']}")
     elif results:
         faq = results[0]
@@ -362,6 +364,20 @@ def llm_prompt(question, results, contexts=None):
     return (f"参考资料：\n{joined}\n"
             "要求：结合以上资料准确回答，保留平台网址、楼栋楼层和关键步骤，不要编造未提及的电话或房号。"
             f"\n问题：{question}")
+
+
+def _resolve_retrieval_query(text, history):
+    """Carry over the previous turn's subject when the visitor asks a pronoun follow-up."""
+    if not history or not isinstance(history, list):
+        return text, False
+    if not FOLLOWUP_RE.search(text):
+        return text, False
+    for turn in reversed(history[-3:]):
+        if isinstance(turn, dict):
+            prev_q = " ".join(str(turn.get("q") or "").split())[:80]
+            if prev_q:
+                return f"{prev_q} {text}", True
+    return text, False
 
 
 def _http_post_json(base_url, path, payload, timeout, api_key=""):
@@ -768,16 +784,17 @@ class Handler(BaseHTTPRequestHandler):
         if not text:
             self._sse_send("done", {"answer": None, "sources": [], "mode": "empty"})
             return
+        search_text, is_followup = _resolve_retrieval_query(text, history)
         match = next((e for e in kb.items() if e["type"] == "faq"
                       and e["fields"]["title"] == text), None)
-        asking_offices = bool(not match and re.search(r"有哪些|有什么|哪几个|几楼|楼层|办事处|部门|办公室|科室|里面|分布|户政", text))
+        asking_offices = bool(not match and (is_followup or re.search(r"有哪些|有什么|哪几个|几楼|楼层|办事处|部门|办公室|科室|里面|分布|户政", search_text)))
         results = ([] if asking_offices else
                    [{"id": match["id"], "type": "faq", "title": text,
-                     "place": match["fields"]["place"]}] if match else kb.search(text, 3))
-        if asking_offices and not kb.retrieve_context(text, k=4):
-            results = kb.search(text, 3)
+                     "place": match["fields"]["place"]}] if match else kb.search(search_text, 3))
+        if asking_offices and not kb.retrieve_context(search_text, k=4):
+            results = kb.search(search_text, 3)
         elif results and not match and results[0].get("score", 0) < 12.0:
-            off_hits = kb.search_offices(text, k=2)
+            off_hits = kb.search_offices(search_text, k=2)
             if off_hits and off_hits[0]["score"] >= max(12.0, results[0].get("score", 0) + 5.0):
                 results = []
         top = results[0] if results else {}
@@ -807,8 +824,8 @@ class Handler(BaseHTTPRequestHandler):
             self._sse_send("done", final)
 
         if not results:
-            vec_hits = embed.INDEX.search(text, k=6) if embed.INDEX.ready() else []
-            contexts = kb.retrieve_context(text, k=6, vector_hits=vec_hits)
+            vec_hits = embed.INDEX.search(search_text, k=6) if embed.INDEX.ready() else []
+            contexts = kb.retrieve_context(search_text, k=6, vector_hits=vec_hits)
             if contexts:
                 ctx_sources = [{"id": c["id"], "type": c["type"], "title": c["title"]} for c in contexts[:5]]
                 building_key = next((c["building_key"] for c in contexts if c.get("building_key")), "")
@@ -850,6 +867,11 @@ class Handler(BaseHTTPRequestHandler):
             or text.upper() in (top["id"], top["title"]))
         faq = next((r for r in results if r["type"] == "faq" and
                     (top["type"] == "faq" or r["place"] == top["id"])), None)
+        if not faq and top["type"] == "place" and not route:
+            fallback_faq = next((e for e in kb.items() if e["type"] == "faq" and e["fields"].get("place") == top["id"]), None)
+            if fallback_faq:
+                faq = {"id": fallback_faq["id"], "type": "faq", "title": fallback_faq["fields"]["title"], "place": top["id"]}
+                sources = [{"id": faq["id"], "type": "faq", "title": faq["title"]}]
         if faq and not route:
             results = [faq]
             top = faq
@@ -908,28 +930,29 @@ class Handler(BaseHTTPRequestHandler):
         text = " ".join(str(query or "").split())[:200]
         if not text:
             return self.send_json({"answer":None, "sources":[], "mode":"empty"})
+        search_text, is_followup = _resolve_retrieval_query(text, history)
         # A clicked guide already identifies the exact article, even when its
         # title is a location question that would boost an unrelated place.
         match = next((e for e in kb.items() if e["type"] == "faq"
                       and e["fields"]["title"] == text), None)
-        asking_offices = bool(not match and re.search(r"有哪些|有什么|哪几个|几楼|楼层|办事处|部门|办公室|科室|里面|分布|户政", text))
+        asking_offices = bool(not match and (is_followup or re.search(r"有哪些|有什么|哪几个|几楼|楼层|办事处|部门|办公室|科室|里面|分布|户政", search_text)))
         results = ([] if asking_offices else
                    [{"id":match["id"], "type":"faq", "title":text,
-                     "place":match["fields"]["place"]}] if match else kb.search(text, 3))
-        if asking_offices and not kb.retrieve_context(text, k=4):
-            results = kb.search(text, 3)
+                     "place":match["fields"]["place"]}] if match else kb.search(search_text, 3))
+        if asking_offices and not kb.retrieve_context(search_text, k=4):
+            results = kb.search(search_text, 3)
         elif results and not match and results[0].get("score", 0) < 12.0:
-            off_hits = kb.search_offices(text, k=2)
+            off_hits = kb.search_offices(search_text, k=2)
             if off_hits and off_hits[0]["score"] >= max(12.0, results[0].get("score", 0) + 5.0):
                 results = []
         top = results[0] if results else {}
         sources = [{"id":r["id"], "type":r["type"], "title":r["title"]} for r in results]
         if not results:
             # Tier 2: Hybrid RAG over building offices + local ONNX vector embeddings
-            vec_hits = embed.INDEX.search(text, k=6) if embed.INDEX.ready() else []
-            contexts = kb.retrieve_context(text, k=6, vector_hits=vec_hits)
+            vec_hits = embed.INDEX.search(search_text, k=6) if embed.INDEX.ready() else []
+            contexts = kb.retrieve_context(search_text, k=6, vector_hits=vec_hits)
             if contexts:
-                ctx_sources = [{"id":c["id"], "type":c["type"], "title":c["title"]} for c in contexts[:5]]
+                ctx_sources = [{"id":c["id"], "type":c["type"], "title":c["title"]} for c in contexts[:8]]
                 building_key = next((c["building_key"] for c in contexts if c.get("building_key")), "")
                 started = time.monotonic()
                 answer = None
@@ -976,6 +999,11 @@ class Handler(BaseHTTPRequestHandler):
         # runners-up. Prefer the FAQ belonging to the winning window.
         faq = next((r for r in results if r["type"] == "faq" and
                     (top["type"] == "faq" or r["place"] == top["id"])), None)
+        if not faq and top["type"] == "place" and not route:
+            fallback_faq = next((e for e in kb.items() if e["type"] == "faq" and e["fields"].get("place") == top["id"]), None)
+            if fallback_faq:
+                faq = {"id": fallback_faq["id"], "type": "faq", "title": fallback_faq["fields"]["title"], "place": top["id"]}
+                sources = [{"id": faq["id"], "type": "faq", "title": faq["title"]}]
         if faq and not route:
             results = [faq]
             top = faq

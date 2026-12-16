@@ -143,7 +143,7 @@ class Desk(unittest.TestCase):
         with patch.object(server.embed.INDEX, "ready", return_value=True), \
              patch.object(server.embed.INDEX, "search", return_value=[("OF18", 0.82)]), \
              patch.object(server, "llm_chat", side_effect=ConnectionRefusedError()):
-            res = self.ask("我发烧想打针去哪")
+            res = self.ask("头晕嗓子疼想量体温")
             self.assertEqual(res["building_key"], "hospital")
             self.assertIn("027-87860274", res["answer"])
 
@@ -160,6 +160,31 @@ class Desk(unittest.TestCase):
         }}):
             res = self.ask("实验室门禁权限怎么开通")
             self.assertEqual(res["mode"], "no-match")
+
+        # 3. False BM25 collisions on uncatalogued campus topics are dropped cleanly
+        for q in ("怎么申请加入学生社团？", "本科生怎么联系导师做科研？"):
+            with patch.object(server, "llm_chat", side_effect=ConnectionRefusedError()):
+                self.assertEqual(self.ask(q)["mode"], "no-match", q)
+
+        # 4. Paraphrased medical query returns Q31 instead of bare route
+        med = self.ask("我发烧了想打针看病去哪？")
+        self.assertEqual(med["mode"], "catalog")
+        self.assertEqual(med["sources"][0]["id"], "Q31")
+
+        # 5. Pronoun follow-up carries over previous turn's office subject
+        with patch.object(server, "llm_chat", side_effect=ConnectionRefusedError()):
+            req = Request(
+                self.url + "/ask",
+                json.dumps({
+                    "q": "那它电话是多少，几点上班？",
+                    "history": [{"q": "保卫处户政室在哪？", "a": "在保卫处办公楼。"}]
+                }).encode(),
+                {"Content-Type": "application/json"},
+            )
+            with urlopen(req, timeout=5) as res:
+                follow = json.load(res)
+            self.assertEqual(follow["building_key"], "guard")
+            self.assertIn("027-87398030", follow["answer"])
 
     def test_sse_stream_and_admin_offices_and_stats(self):
         # 1. SSE streaming on POST /ask with Accept: text/event-stream

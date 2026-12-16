@@ -56,8 +56,11 @@ STOPWORDS = frozenset("""
 # would otherwise be answered by the nearest "how to apply" entry, so they are
 # blanked in the query only - documents keep them, and a query that still holds
 # its subject ("助学金怎么申请") is untouched. Longest first, so 办理 precedes 办.
-FILLER_PHRASES = ("办理", "申请", "流程", "手续", "需要", "材料", "带什么", "电话", "办")
+FILLER_PHRASES = ("办理", "申请", "流程", "手续", "需要", "材料", "带什么", "电话", "加入", "联系", "办")
 UNSUPPORTED = re.compile(r"多少钱|价格|费用多少|收费标准|多少元|几天办好|多久|代办|菜单")
+# Distinct campus topics that must actually appear in a matched doc; otherwise
+# drop spurious BM25 collisions (e.g. "加入学生社团" -> "入学") so soft-guide handles them.
+SPECIFIC_TOPICS = re.compile(r"社团|导师|科研|实验室|门禁|体测|免测|查重|评优|综测|竞赛|军训|澡堂|快递")
 
 
 def normalize(text):
@@ -591,25 +594,31 @@ def retrieve_context(query, k=6, vector_hits=None):
                 building_fanout = [d["id"] for d in _OFFICE_DOCS if d["building_key"] in seen_b]
 
     # RRF fusion across BM25 FAQs, BM25 offices, building fan-out, and semantic vector hits
+    if building_fanout:
+        # Preserve logical floor/catalog order for whole-building directory answers.
+        return [dict(off_map[oid], score=1.0) for oid in building_fanout if oid in off_map]
+
+    topics = SPECIFIC_TOPICS.findall(text)
     rrf = {}
     def bump(doc_id, rank, weight=1.0):
-        if doc_id in faq_map or doc_id in off_map:
-            rrf[doc_id] = rrf.get(doc_id, 0.0) + weight / (30.0 + rank)
+        entry = faq_map.get(doc_id) or off_map.get(doc_id)
+        if not entry:
+            return
+        if topics and not any(t in entry["summary"] for t in topics):
+            return
+        rrf[doc_id] = rrf.get(doc_id, 0.0) + weight / (30.0 + rank)
 
     for rank, item in enumerate(bm25_main, 1):
         if item["type"] == "faq":
             bump(item["id"], rank, 1.25)
     for rank, item in enumerate(bm25_off, 1):
         bump(item["id"], rank, 1.15)
-    for rank, oid in enumerate(building_fanout, 1):
-        bump(oid, rank, 1.4)
     for rank, (doc_id, sim) in enumerate(vector_hits or [], 1):
         bump(doc_id, rank, 1.2 * max(0.5, float(sim)))
 
     ordered = sorted(rrf.items(), key=lambda pair: pair[1], reverse=True)
-    limit = max(k, len(building_fanout)) if building_fanout else k
     results = []
-    for doc_id, score in ordered[: max(1, int(limit))]:
+    for doc_id, score in ordered[: max(1, int(k))]:
         entry = dict(faq_map.get(doc_id) or off_map[doc_id])
         entry["score"] = round(score, 4)
         results.append(entry)
@@ -707,11 +716,14 @@ def search(query, k=3):
                               if len(a) >= 2 and a in literal), default=0)
                 scores[position] += min(18, 4 * length)
         ranked = sorted(range(len(scores)), key=lambda position: scores[position], reverse=True)
+        topics = SPECIFIC_TOPICS.findall(text)
         results = []
         for position in ranked[:max(1, int(k))]:
             if scores[position] < MIN_SCORE:
                 break
             doc = docs[position]
+            if topics and not any(t in doc["text"] for t in topics):
+                continue
             results.append({"id": doc["id"], "type": doc["type"], "title": doc["title"],
                             "place": doc["place"],
                             "text": doc["text"], "score": round(scores[position], 3)})
