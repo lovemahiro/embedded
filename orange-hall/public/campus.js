@@ -58,7 +58,9 @@ const places = {
 }
 export const points=Object.entries(places).flatMap(([area, rows])=>
  rows.map(([key,name,x,y,lx,ly,type,note,aliases])=>({area,key,name,x,y,lx,ly,type,note,aliases})))
-export const destinations={B01:'lide',B04:'lide',B05:'career',B07:'lide',C02:'main',C05:'jh1',C07:'lide'}
+export const destinations={B01:'lide',B04:'lide',B05:'career',B07:'lide',C02:'main',C05:'jh1',C07:'lide',C08:'hospital'}
+export const defaultOrigin={jh:'main',mf:'admin',nh:'north'}
+export const areaPoints=area=>points.filter(p=>p.area===area)
 export const pointFor=key=>points.find(p=>p.key===key)
 export function matches(term,area=''){
  const query=term.trim().toLowerCase().replace(/武汉理工大学|武理|校区|\s/g,'')

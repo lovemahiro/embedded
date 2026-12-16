@@ -87,6 +87,22 @@ class Desk(unittest.TestCase):
                        ("捡回校园卡如何解挂","Q22"),("退宿需要学生证吗","Q26"),("q7","Q07")):
             self.assertEqual(server.kb.search(q)[0]["id"],want,q)
 
+    def test_campus_hotlines_and_hours(self):
+        for q,want,snippet in (
+            ("学校医院电话是多少", "Q31", "027-87860274"),
+            ("校医院就诊时间", "Q31", "24 小时急诊"),
+            ("图书馆几点开门", "Q32", "8:00—22:00"),
+            ("食堂几点营业", "Q33", "6:30—9:00"),
+            ("保卫处电话是多少", "Q34", "027-87651110"),
+            ("网络信息中心电话", "Q35", "027-87297533"),
+        ):
+            res = self.ask(q)
+            self.assertEqual(res["mode"], "catalog", q)
+            self.assertEqual(res["sources"][0]["id"], want, q)
+            self.assertIn(snippet, res["answer"], q)
+        for q in ("附近酒店电话是多少", "今天食堂菜单", "校园卡补办多少钱"):
+            self.assertEqual(self.ask(q)["mode"], "no-match", q)
+
 
 if __name__=="__main__":
     unittest.main()

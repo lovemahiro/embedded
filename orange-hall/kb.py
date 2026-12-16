@@ -49,15 +49,15 @@ FIELDS = {"place": ("name", "aliases"),
 # Applied to both sides of the index, so a question word can never be a match.
 STOPWORDS = frozenset("""
 什么 什么名 么名 在哪 哪里 哪儿 哪个 哪些 怎么 怎样 怎么样 怎么办 如何 为什么
-多少 多久 几个 几号 几点 是不是 有没有 是谁 请问 一下 告诉 知道
+多少 多久 几个 几号 几点 是不是 有没有 是谁 是多 请问 一下 告诉 知道
 谁 吗 呢 吧 啊 嘛 呀 哦 嗯 什 么 哪 咋
 """.split())
 # Generic verbs that name no subject on their own. "怎么申请社团" or "我要办护照"
 # would otherwise be answered by the nearest "how to apply" entry, so they are
 # blanked in the query only - documents keep them, and a query that still holds
 # its subject ("助学金怎么申请") is untouched. Longest first, so 办理 precedes 办.
-FILLER_PHRASES = ("办理", "申请", "流程", "手续", "需要", "材料", "带什么", "办")
-UNSUPPORTED = re.compile(r"多少钱|价格|费用多少|收费标准|多少元|电话|几天办好|多久|代办|食堂|菜单")
+FILLER_PHRASES = ("办理", "申请", "流程", "手续", "需要", "材料", "带什么", "电话", "办")
+UNSUPPORTED = re.compile(r"多少钱|价格|费用多少|收费标准|多少元|几天办好|多久|代办|菜单")
 
 
 def normalize(text):

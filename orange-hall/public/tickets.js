@@ -1,6 +1,7 @@
 import {icon} from './icons.js'
 import {finishVoice} from './voice.js'
 import {attachDialogue} from './dialogue.js'
+import {qrSvg} from './qr.js'
 
 const kinds=['宿舍报修','失物招领','窗口预约','进度查询']
 const examples=['3号楼502的空调不制冷','在图书馆捡到一把蓝色雨伞','预约明天上午十点补办校园卡']
@@ -37,12 +38,34 @@ export async function openTicket(root,kind,first,notice,hideComposer){
   if(!root.isConnected)return
   root.stopTurn?.()
   hideComposer()
+  const base=window.hallShareOrigin||''
+  const qrPayload=base?base+'/?lookup='+code:code
+  let qrMarkup=''
+  try{qrMarkup=qrSvg(qrPayload,'工单查询码二维码')}catch{}
   root.innerHTML=`<div class="casehead"><h2>${title(item.kind)} · #${item.id}</h2><button data-action="finish">结束办理</button></div>
-  <div class="receipt"><b>${item.state}</b><p>仅在本系统有效。请保存查询码，凭码查看详情。离开前请点结束办理。</p><strong>${code.match(/.{4}/g).join(' ')}</strong></div>
+  <div class="receipt"><div class="receipt-wrap"><div class="receipt-main"><b>${item.state}</b><p>仅在本系统有效。请保存查询码，凭码查看详情。离开前请点结束办理。</p><strong>${code.match(/.{4}/g).join(' ')}</strong>
+  <div class="receipt-ops"><button type="button" id="copyCode">复制查询码</button>${qrMarkup?'<button type="button" id="bigQr">'+icon('qr')+'放大二维码</button>':''}</div></div>
+  ${qrMarkup?`<button type="button" class="receipt-qr" id="qrThumb" aria-label="放大查询码二维码" title="点击放大二维码">${qrMarkup}</button>`:''}</div></div>
   <p class="caseinfo">${Object.entries(item.fields).map(([k,v])=>escape(title(k))+' · '+escape(k==='办理窗口'?display(v):v)).join('<br>')}</p>
   <ol>${item.history.map(([t,s,n])=>`<li><b>${s}</b>　${t}<p>${escape(n)}</p></li>`).join('')}</ol>
   <div class="casebar">${button('刷新进度','again')}${item.cancel?'<button id="cancelCase">取消申请</button>':''}</div>`
   root.parentNode.scrollTop=0
+  $('#copyCode').onclick=async()=>{
+   try{await navigator.clipboard.writeText(code);notice('查询码已复制。')}
+   catch{notice('当前浏览器不支持自动复制，请手动记录或扫码保存。')}
+  }
+  const openQr=()=>document.dispatchEvent(new CustomEvent('hall:qr',{detail:{
+   title:'扫码保存回执查询码',
+   subtitle:`${title(item.kind)} · #${item.id}（${item.state}）`,
+   payload:qrPayload,
+   hint:base?'同局域网/校园网手机扫码即可打开进度查询页；若无法访问局域网可切换下方纯文字查询码。':'手机扫码直接识别 20 位查询码，后续在首页「进度查询」输入即可。',
+   altPayload:base?code:'',
+   altLabel:'切换为纯文字查询码',
+   primaryLabel:'切换为局域网查询链接',
+   copyText:code
+  }}))
+  if($('#bigQr'))$('#bigQr').onclick=openQr
+  if($('#qrThumb'))$('#qrThumb').onclick=openQr
   $('#again').onclick=e=>run(e.target,async()=>result(await api('lookup',{code}),code))
   if(item.cancel)$('#cancelCase').onclick=e=>{
    if(confirm('确认取消这笔申请？'))run(e.target,async()=>result(await api('cancel',{code}),code))
@@ -55,6 +78,10 @@ export async function openTicket(root,kind,first,notice,hideComposer){
    result(await api('lookup',{code}),code)
   })
   $('#receipt').onkeydown=e=>{if(e.key==='Enter')$('#lookup').click()}
+  if(first&&/^[A-F0-9]{20}$/i.test(first.replace(/\s/g,''))){
+   $('#receipt').value=first.replace(/\s/g,'').toUpperCase()
+   $('#lookup').click()
+  }
   return
  }
  let opts

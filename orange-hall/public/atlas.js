@@ -34,8 +34,33 @@ export function campusPlan(key){
  ${streets[key].map(([x,y,r,label])=>`<text transform="translate(${x} ${y}) rotate(${r})">${label}</text>`).join('')}
  </g>
  <g transform="translate(750 52)"><circle r="35" fill="white" stroke="#ccd9df"/><text y="-10" font-size="17" font-weight="700">北</text><path d="M0 -6L-13 22L0 15Z" fill="#e95c25"/><path d="M0 -6L13 22L0 15Z" fill="#294753"/></g>
+ <g id="walk-route" aria-hidden="true"></g>
  ${points.filter(p=>p.area===key).map(marker).join('')}
  </svg>`
+}
+export function drawRoute(route,from,to){
+ const layer=document.querySelector('#walk-route')
+ document.querySelectorAll('.poi').forEach(node=>node.removeAttribute('data-origin'))
+ if(from){
+   const originNode=document.querySelector(`.poi[data-poi="${from.key}"]`)
+   if(originNode)originNode.setAttribute('data-origin','true')
+ }
+ if(!layer)return
+ if(!route||route.same||!route.pathD){
+   layer.innerHTML=''
+   return
+ }
+ layer.innerHTML=`<path class="walk-casing" d="${route.pathD}"/>
+  <path class="walk-line" d="${route.pathD}"/>
+  <g class="walk-badge walk-start" transform="translate(${from.x} ${from.y})">
+   <circle r="13" fill="#147762" stroke="#fff" stroke-width="3"/>
+   <text y="5" font-size="13" font-weight="700" fill="#fff">起</text>
+  </g>
+  <g class="walk-badge walk-end" transform="translate(${to.x} ${to.y})">
+   <circle class="walk-pulse" r="15" fill="none" stroke="#f96721" stroke-width="3"/>
+   <circle r="13" fill="#e24e13" stroke="#fff" stroke-width="3"/>
+   <text y="5" font-size="13" font-weight="700" fill="#fff">终</text>
+  </g>`
 }
 export function highlight(key){
  const p=pointFor(key)

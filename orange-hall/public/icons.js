@@ -21,6 +21,8 @@ const icons={
  wifi:'M2 9q10-9 20 0M5.5 13q6.5-6 13 0M9 16q3-3 6 0M12 20v-.3',
  clock:'M22 12A10 10 0 1 1 2 12a10 10 0 1 1 20 0M12 6v6l4 2',
  arrow:'M3 11 21 3l-8 18-2-8z',
- stop:'M6 6h12v12H6z',search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6'
+ stop:'M6 6h12v12H6z',search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6',
+ qr:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM6 6h1v1H6zM17 6h1v1h-1zM6 17h1v1H6zM14 14h3v3h-3zM19 14h2v2h-2zM14 19h2v2h-2zM18 18h3v3h-3z',
+ flag:'M5 21V4m0 0h11l-2.5 4.5L16 13H5'
 }
 export const icon=n=>'<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="'+icons[n]+'"/></svg>'

@@ -200,6 +200,26 @@ def presence_available():
     return presence_state().get("available") is True
 
 
+def share_url(server_addr):
+    """Best reachable origin for phone QR codes, or '' when loopback-only."""
+    for env in ("ORANGE_HALL_PUBLIC_URL", "ORANGE_HALL_TABLET_ORIGIN"):
+        val = (os.environ.get(env) or "").strip().rstrip("/")
+        if val.startswith(("http://", "https://")):
+            return val
+    bind_host, port = server_addr[0], server_addr[1]
+    if bind_host in ("127.0.0.1", "localhost", "::1"):
+        return ""
+    host = bind_host
+    if bind_host in ("0.0.0.0", "", "::"):
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.connect(("10.255.255.255", 1))
+                host = s.getsockname()[0]
+        except OSError:
+            return ""
+    return f"http://{host}:{port}" if host and not host.startswith("127.") else ""
+
+
 # --- Local language model ---------------------------------------------------
 # Keep the existing Ollama tunnel as a selectable backend. Draft extraction
 # is confined to the explicitly configured board-local llama.cpp service.
@@ -589,7 +609,8 @@ class Handler(BaseHTTPRequestHandler):
                                    "asr":"asr" in engines or "final" in engines,"tts":"tts" in engines,
                                    "kb":kb.count(),"db":admin.available(),
                                    "presence":presence_available(),
-                                   "llm":llm_ready(),"llm_model":LLM_MODEL,"flows":len(FLOWS)})
+                                   "llm":llm_ready(),"llm_model":LLM_MODEL,"flows":len(FLOWS),
+                                   "share_url":share_url(self.server.server_address)})
         if path == "/presence":
             # Read-only passthrough: the sensor writes atomically, so no lock here.
             return self.send_json(presence_state())
