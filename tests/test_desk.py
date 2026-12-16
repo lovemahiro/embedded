@@ -87,6 +87,134 @@ class Desk(unittest.TestCase):
                        ("捡回校园卡如何解挂","Q22"),("退宿需要学生证吗","Q26"),("q7","Q07")):
             self.assertEqual(server.kb.search(q)[0]["id"],want,q)
 
+    def test_campus_hotlines_and_hours(self):
+        for q,want,snippet in (
+            ("学校医院电话是多少", "Q31", "027-87860274"),
+            ("校医院就诊时间", "Q31", "24 小时急诊"),
+            ("图书馆几点开门", "Q32", "8:00—22:00"),
+            ("食堂几点营业", "Q33", "6:30—9:00"),
+            ("保卫处电话是多少", "Q34", "027-87651110"),
+            ("网络信息中心电话", "Q35", "027-87297533"),
+        ):
+            res = self.ask(q)
+            self.assertEqual(res["mode"], "catalog", q)
+            self.assertEqual(res["sources"][0]["id"], want, q)
+            self.assertIn(snippet, res["answer"], q)
+        for q in ("附近酒店电话是多少", "今天食堂菜单", "校园卡补办多少钱"):
+            self.assertEqual(self.ask(q)["mode"], "no-match", q)
+
+    def test_building_offices_rag_and_fallback(self):
+        # 1. Offline fallback still answers building-level office queries & returns building_key
+        with patch.object(server, "llm_chat", side_effect=ConnectionRefusedError()):
+            res = self.ask("立德楼有哪些办事处？")
+            self.assertEqual(res["mode"], "catalog")
+            self.assertEqual(res["building_key"], "lide")
+            self.assertGreaterEqual(len(res["sources"]), 4)
+            self.assertIn("学生事务大厅", res["answer"])
+
+            huzheng = self.ask("保卫处户政室怎么办户口迁移")
+            self.assertEqual(huzheng["mode"], "catalog")
+            self.assertEqual(huzheng["building_key"], "guard")
+            self.assertIn("027-87398030", huzheng["answer"])
+
+        # 2. Online LLM (e.g. Qwen3-8B) synthesizes multi-office RAG + forwards multi-turn history
+        captured = {}
+        def fake_chat(messages, num_predict=280, *, structured=False):
+            captured["messages"] = messages
+            return {"message": {"content": "立德楼1楼是学生事务大厅，2楼是心理健康教育中心，301室是本科生招生办公室。"}}
+        with patch.object(server, "llm_chat", side_effect=fake_chat):
+            req = Request(
+                self.url + "/ask",
+                json.dumps({
+                    "q": "立德楼有哪些办事处？",
+                    "history": [{"q": "我在鉴主教学楼", "a": "收到"}]
+                }).encode(),
+                {"Content-Type": "application/json"},
+            )
+            with urlopen(req, timeout=5) as response:
+                body = json.load(response)
+            self.assertEqual(body["mode"], "rag")
+            self.assertEqual(body["building_key"], "lide")
+            self.assertIn("301", body["answer"])
+            self.assertTrue(any("我在鉴主教学楼" in m["content"] for m in captured["messages"]))
+
+    def test_hybrid_vector_and_soft_guide(self):
+        # 1. Semantic vector hit resolves paraphrased query with zero literal overlap
+        with patch.object(server.embed.INDEX, "ready", return_value=True), \
+             patch.object(server.embed.INDEX, "search", return_value=[("OF18", 0.82)]), \
+             patch.object(server, "llm_chat", side_effect=ConnectionRefusedError()):
+            res = self.ask("我发烧想打针去哪")
+            self.assertEqual(res["building_key"], "hospital")
+            self.assertIn("027-87860274", res["answer"])
+
+        # 2. Soft campus guidance works for uncatalogued campus topics & blocks fabricated phones
+        with patch.object(server, "llm_chat", return_value={"message": {
+            "content": "本地资料暂未收录具体细则。实验室门禁权限一般由所在学院实验中心或导师审批开通，建议先联系导师或学院实验办确认。"
+        }}):
+            res = self.ask("实验室门禁权限怎么开通")
+            self.assertEqual(res["mode"], "guide")
+            self.assertIn("暂未收录", res["answer"])
+
+        with patch.object(server, "llm_chat", return_value={"message": {
+            "content": "本地资料暂未收录具体细则，请拨打 027-99999999 咨询。"
+        }}):
+            res = self.ask("实验室门禁权限怎么开通")
+            self.assertEqual(res["mode"], "no-match")
+
+    def test_sse_stream_and_admin_offices_and_stats(self):
+        # 1. SSE streaming on POST /ask with Accept: text/event-stream
+        def fake_stream(messages, num_predict=280):
+            yield "立德楼1楼"
+            yield "是学生事务大厅，"
+            yield "2楼是心理健康教育中心。"
+        with patch.object(server, "llm_chat_stream", side_effect=fake_stream):
+            req = Request(
+                self.url + "/ask",
+                json.dumps({"q": "立德楼有哪些办事处？", "stream": True}).encode(),
+                {"Content-Type": "application/json", "Accept": "text/event-stream"},
+            )
+            with urlopen(req, timeout=5) as res:
+                self.assertIn("text/event-stream", res.headers.get("Content-Type", ""))
+                raw = res.read().decode("utf-8")
+        self.assertIn("event: meta", raw)
+        self.assertIn("event: delta", raw)
+        self.assertIn("event: done", raw)
+        done_line = [l for l in raw.splitlines() if l.startswith("data:")][-1][5:].strip()
+        done = json.loads(done_line)
+        self.assertEqual(done["mode"], "rag")
+        self.assertEqual(done["building_key"], "lide")
+        self.assertIn("心理健康教育中心", done["answer"])
+        self.assertTrue(done["voice"].startswith("reply-"))
+
+        # 2. Admin office batch import, live search, delete, and system/unanswered stats
+        item = {
+            "id": "OF99", "area": "jh", "building_key": "jh2", "building": "鉴二教学楼",
+            "floor_room": "1楼108室", "office": "测试创新实验室服务处",
+            "duties": "提供创客设备借用与测试指导", "hours": "工作日 9:00-17:00",
+            "phone": "027-87009999", "aliases": ["创客设备借用"]
+        }
+        req = Request(
+            self.url + "/admin/api/offices",
+            json.dumps({"items": [item]}).encode(),
+            {"Content-Type": "application/json"},
+        )
+        with urlopen(req, timeout=5) as res:
+            self.assertEqual(json.load(res)["saved"], 1)
+        with urlopen(self.url + "/offices", timeout=5) as res:
+            ids = [o["id"] for o in json.load(res)["offices"]]
+            self.assertIn("OF99", ids)
+        with patch.object(server, "llm_chat", side_effect=ConnectionRefusedError()):
+            found = self.ask("创客设备借用在哪里办")
+            self.assertEqual(found["building_key"], "jh2")
+            self.assertIn("108室", found["answer"])
+        with urlopen(Request(self.url + "/admin/api/offices/OF99", method="DELETE"), timeout=5) as res:
+            self.assertTrue(json.load(res)["ok"])
+        with urlopen(self.url + "/admin/api/stats", timeout=5) as res:
+            stats = json.load(res)
+            self.assertIn("unanswered", stats)
+            self.assertIn("system", stats)
+            self.assertEqual(stats["system"]["offices"], 20)
+
 
 if __name__=="__main__":
     unittest.main()

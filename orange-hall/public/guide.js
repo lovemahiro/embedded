@@ -16,11 +16,14 @@ export function resolve(data, raw, last) {
   if(!points)p=null
   const extra=faq.filter(x=>x.aliases).map(x=>[x,score(x.aliases)]).sort((a,b)=>b[1]-a[1])[0]
   if(extra?.[1] && (!points || p.id===extra[0].place || extra[1]>points || /密码重置/.test(q)))p=places.find(x=>x.id===extra[0].place)
-  if(/图书馆|宿舍楼|教学楼|食堂|体育馆|校医院|厕所|卫生间|洗手间|医务室|餐厅/.test(q)&&!hours&&!/服务|窗口|打印|续借|借书|办理|咨询|还书/.test(q))return {outside:true}
-  if(/多少钱|收费|费用多少|价格|几天|多久|电话|联系方式|收费标准|截止|负责人|多少元|免费|几楼|楼层|代办|注销|退款|赔偿|扣费|天气|营业额|校车|公交|怎么坐车|今天几号/.test(q))return {blocked:true}
-  if(/怎么走|怎么去|路线|导航/.test(q)&&p&&!more)return {id:p.id,route:true,f:extra?.[1]&&extra[0].place===p.id?extra[0]:faq.find(x=>x.place===p.id)}
+  if(/宿舍楼|教学楼|体育馆|厕所|卫生间|洗手间/.test(q)&&!hours&&!/服务|窗口|打印|续借|借书|办理|咨询|还书|电话|联系|报修/.test(q))return {outside:true}
+  if(/多少钱|收费|费用多少|价格|几天|多久|收费标准|截止|负责人|多少元|免费|几楼|楼层|代办|注销|退款|赔偿|扣费|天气|营业额|校车|公交|怎么坐车|今天几号|菜单/.test(q))return {blocked:true}
+  if(/怎么走|怎么去|路线|导航/.test(q)&&p&&!more&&!/电话|时间|几点|营业|开放/.test(q))return {id:p.id,route:true,f:extra?.[1]&&extra[0].place===p.id?extra[0]:faq.find(x=>x.place===p.id)}
   if(hours && (p || /大厅|周末|上班|下班|开门|营业|办公|服务时间|关门|几点开放|周[六天日]/.test(q)||last)){
-    if(/图书馆|食堂|医院|商店|体育馆|超市|浴室/.test(q))return {}
+    if(extra?.[1]&&/开放|开门|关门|营业|就诊|门诊|时间|几点/.test(extra[0].title))return {id:extra[0].place,f:extra[0]}
+    const timed=p&&faq.find(x=>x.place===p.id&&/开放|营业|就诊|几点/.test(x.title))
+    if(timed)return {id:p.id,f:timed}
+    if(/图书馆|食堂|医院|医务室|商店|体育馆|超市|浴室/.test(q))return {}
     return {f:faq[19],id:p?.id||last?.id||'C07',hours:true}
   }
   const rest=q.replace(/请问|这个|具体|需要|什么样的|什么|哪些|这里|那里|怎么走|怎么去|怎么办|材料|路线|位置|流程|怎么申请|在哪里|在哪|哪里|哪儿|证件|一下|准备|东西|如何|哪个窗口|[那还都要我去想请它在能需带办用些的吗呢啥找]/g,'')
@@ -36,7 +39,7 @@ export function resolve(data, raw, last) {
   }
   if(points && ranked[1][1]===points && p.id===ranked[0][0].id && !extra?.[1])return {options:ranked.filter(t=>t[1]===points).map(t=>t[0].id)}
   const f=extra?.[1] && extra[0].place===p.id ? extra[0] : faq.find(x=>x.place===p.id)
-  if(p.id==='C07'&&!hours)return {id:p.id,route:true}
+  if(p.id==='C07'&&!hours&&!(extra?.[1]&&extra[0].place==='C07'))return {id:p.id,route:true}
   if((q===p.id.toLowerCase()||q===p.name||q.endsWith('窗口'))&&!more)return {id:p.id,route:true,f}
   if(/丢|遗失|补办/.test(q)&&p.id==='B01'&&!/解挂|找到了/.test(q))return {id:p.id,f:faq[6],more}
   return {id:p.id,f,more,route:route&&!more&&!/补办|挂失|充值|打印成绩|丢了|怎么|申请|缴纳|交学费|登记/.test(q.replace(/怎么走|怎么去/g,''))}

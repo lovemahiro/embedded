@@ -26,7 +26,8 @@ export function directory(data,term,zone){
 // Only link to known university sites explicitly mentioned by the guide.
 const sites={
  jwc:'教务管理系统',jwxt:'新教务系统',jwxk:'本科选课系统',talent:'智慧学工',
- scc:'就业信息网',welcome:'迎新系统',cwsf:'校园缴费平台',one:'智慧理工大'
+ scc:'就业信息网',welcome:'迎新系统',cwsf:'校园缴费平台',one:'智慧理工大',
+ hp:'校医院官网',lib:'图书馆官网'
 }
 export function serviceLinks(answer){
  const domains=new Set(Array.from(answer.matchAll(/\b([a-z]+)\.whut\.edu\.cn\b/gi),m=>m[1].toLowerCase()))

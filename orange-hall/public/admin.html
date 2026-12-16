@@ -17,6 +17,7 @@
     <button data-jump="cases">业务办理</button>
     <button data-jump="charts">统计图表</button>
     <button data-jump="flows">办事流程</button>
+    <button data-jump="offices">办事处</button>
     <button data-jump="kb">知识库</button>
     <button data-jump="recent">最近交互</button>
     <button data-jump="users" id="nav-users" hidden>成员</button>
@@ -32,6 +33,7 @@
       <div class="card" data-k="distinct"><span>独立问题数</span><b id="v-distinct">—</b></div>
       <div class="card" data-k="hit"><span>命中率</span><b id="v-hit">—</b></div>
     </div>
+    <div id="system-bar" class="sysbar" aria-label="板端硬件与AI引擎状态"></div>
     <p class="hint">咨询统计记录问题文本与命中结果，业务工单另存表单和处理记录，不保存 IP、录音或设备标识。数据保存在香橙派本地 SQLite。</p>
   </section>
   <section id="cases" class="panel">
@@ -47,11 +49,54 @@
       <div class="chartbox"><h3>热门问题 Top 10</h3><canvas id="chart-top" role="img" aria-label="热门问题条形图"></canvas></div>
       <div class="chartbox"><h3>24 小时提问时段</h3><canvas id="chart-hour" role="img" aria-label="24 小时提问柱状图"></canvas></div>
     </div>
+    <div class="missbox">
+      <div class="misshead"><h3>待补充问题（未命中 Top 10）</h3><span class="stamp">点击「一键录入」快速补入知识库</span></div>
+      <div class="tablewrap">
+        <table class="recenttable">
+          <thead><tr><th>高频未命中问题</th><th>提问次数</th><th>最近提问</th><th>操作</th></tr></thead>
+          <tbody id="miss-body"></tbody>
+        </table>
+      </div>
+    </div>
   </section>
   <section id="flows" class="panel" aria-label="办事流程">
     <div class="panelhead"><h2>办事流程</h2><span class="stamp">按引导页上报的事件统计，为近似口径</span></div>
     <div id="flow-charts"></div>
     <p class="hint">只记录流程编号、步号与动作，不含身份、地址或设备信息。逐步骤到达数为到达该步的次数（进入、下一步、上一步；不含退出与完成），没有会话 ID，同一个人重走会重复计数。</p>
+  </section>
+  <section id="offices" class="panel" aria-label="楼栋办事处管理">
+    <div class="panelhead"><h2>楼栋办事处目录</h2><span id="office-count" class="stamp"></span>
+      <label class="kbsearch"><i data-icon="search"></i><input id="office-filter" autocomplete="off" aria-label="筛选办事处" placeholder="按楼栋、房号、部门或业务筛选" maxlength="40"></label>
+    </div>
+    <div class="newentry">
+      <div class="importbar">
+        <h3>批量导入 / 新增办事处</h3>
+        <div class="importops">
+          <input id="office-file" type="file" accept=".json,.csv" hidden>
+          <button id="office-import" type="button" class="small">导入 CSV / JSON</button>
+          <button id="office-template" type="button" class="small">下载 CSV 模板</button>
+        </div>
+      </div>
+      <div class="newgrid">
+        <label>编号<input id="off-id" autocomplete="off" placeholder="留空自动编号（如 OF21）" maxlength="24"></label>
+        <label>所属楼栋地标<select id="off-bkey"></select></label>
+        <label>楼层 / 房号<input id="off-floor" autocomplete="off" placeholder="如 2楼 205室" maxlength="60"></label>
+        <label>办事处名称<input id="off-name" autocomplete="off" placeholder="如 教务科" maxlength="80"></label>
+        <label class="wide">负责业务<textarea id="off-duties" rows="2" maxlength="300" placeholder="说明负责哪些业务和办理方式"></textarea></label>
+        <label>办公时间<input id="off-hours" autocomplete="off" placeholder="如 工作日 8:30—17:30" maxlength="120"></label>
+        <label>联系电话<input id="off-phone" autocomplete="off" placeholder="如 027-8785xxxx" maxlength="120"></label>
+        <label>所需材料<input id="off-materials" autocomplete="off" placeholder="可选" maxlength="160"></label>
+        <label>别名关键词<input id="off-aliases" autocomplete="off" placeholder="逗号分隔，用于检索与语音热词" maxlength="200"></label>
+        <button id="off-save" type="button" class="primary">保存办事处并重建索引</button>
+        <p id="off-note" class="note" role="status"></p>
+      </div>
+    </div>
+    <div class="tablewrap">
+      <table class="officetable">
+        <thead><tr><th>编号</th><th>楼栋 / 房号</th><th>办事处与业务</th><th>时间与电话</th><th>操作</th></tr></thead>
+        <tbody id="office-body"></tbody>
+      </table>
+    </div>
   </section>
   <section id="kb" class="panel" aria-label="知识库管理">
     <div class="panelhead"><h2>知识库</h2><span id="kb-count" class="stamp"></span>

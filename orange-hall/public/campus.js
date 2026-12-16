@@ -58,7 +58,9 @@ const places = {
 }
 export const points=Object.entries(places).flatMap(([area, rows])=>
  rows.map(([key,name,x,y,lx,ly,type,note,aliases])=>({area,key,name,x,y,lx,ly,type,note,aliases})))
-export const destinations={A01:'qiushi',A02:'qiushi',A03:'qiushi',A04:'qiushi',A05:'qiushi',A06:'lide',B01:'lide',B02:'lide',B03:'lide',B04:'lide',B05:'career',B06:'lide',B07:'lide',C01:'qiushi',C02:'main',C04:'guard',C05:'jh1',C06:'qiushi',C07:'lide'}
+export const destinations={A01:'qiushi',A02:'qiushi',A03:'qiushi',A04:'qiushi',A05:'qiushi',A06:'lide',B01:'lide',B02:'lide',B03:'lide',B04:'lide',B05:'career',B06:'lide',B07:'lide',C01:'qiushi',C02:'main',C04:'guard',C05:'jh1',C06:'qiushi',C07:'lide',C08:'hospital'}
+export const defaultOrigin={jh:'main',mf:'admin',nh:'north'}
+export const areaPoints=area=>points.filter(p=>p.area===area)
 export const pointFor=key=>points.find(p=>p.key===key)
 export function matches(term,area=''){
  const query=term.trim().toLowerCase().replace(/武汉理工大学|武理|校区|\s/g,'')

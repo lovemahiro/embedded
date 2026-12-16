@@ -2,8 +2,10 @@ import {shortcuts,openTicket} from './tickets.js'
 import {intent} from './fill.js'
 import {resolve} from './guide.js'
 import {directory,serviceLinks} from './directory.js'
-import {campuses,pointFor,destinations,matches} from './campus.js'
-import {campusPlan,highlight} from './atlas.js'
+import {campuses,pointFor,destinations,defaultOrigin,areaPoints,matches} from './campus.js'
+import {campusPlan,highlight,drawRoute} from './atlas.js'
+import {planNavigation,amapNavUrl} from './route.js'
+import {qrSvg} from './qr.js'
 import {icon} from './icons.js'
 import {mic,cancelMic,speak,stopSpeech,continueVoice,finishVoice} from './voice.js'
 const $=q=>document.querySelector(q),all=q=>[...document.querySelectorAll(q)]
@@ -59,29 +61,160 @@ function fitKeyboard(){
    window.scrollTo(0,0)
  }
 }
-let area='',currentPoint=''
-function switchArea(next){
+let area='',currentPoint='',currentLink='',currentPlan=null,crossStage='arrive',shareOrigin=''
+let originKey=defaultOrigin.nh
+const officesByBuilding=new Map()
+const formatDist=m=>m>=1000?(m/1000).toFixed(1)+' 公里':m+' 米'
+const isLoopbackHost=h=>['127.0.0.1','localhost','::1'].includes(h)
+function getShareOrigin(){
+ if(shareOrigin)return shareOrigin
+ return isLoopbackHost(location.hostname)?'':location.origin
+}
+function trimUtf8(text,maxBytes){
+ const enc=new TextEncoder()
+ let out=String(text||'')
+ if(enc.encode(out).length<=maxBytes)return out
+ while(out.length>1&&enc.encode(out+'…').length>maxBytes)out=out.slice(0,-1)
+ return out+'…'
+}
+function showQr({title,subtitle='',payload,hint='',altPayload='',altLabel='',primaryLabel='',copyText=''}){
+ const dlg=$('#qrDialog')
+ if(!dlg||!payload)return
+ let usingAlt=false
+ const renderQr=()=>{
+   const value=usingAlt&&altPayload?altPayload:payload
+   $('#qrTitle').textContent=title||'手机扫码带走'
+   $('#qrSub').textContent=subtitle
+   $('#qrSub').hidden=!subtitle
+   try{$('#qrBox').innerHTML=qrSvg(value,title||'二维码')}
+   catch{$('#qrBox').textContent='内容过长，请直接复制。'}
+   $('#qrHint').textContent=usingAlt&&altPayload?'离线纯文字模式：任意手机相机/微信扫码即可直接查看内容。':hint
+   const toggle=$('#qrToggle')
+   if(altPayload){
+     toggle.hidden=false
+     toggle.textContent=usingAlt?(primaryLabel||'切换为网页链接'):(altLabel||'切换为纯文字')
+   }else toggle.hidden=true
+   const copy=$('#qrCopy')
+   const toCopy=copyText||value
+   copy.hidden=!toCopy
+   copy.onclick=async()=>{
+     try{await navigator.clipboard.writeText(toCopy);$('#qrHint').textContent='已复制到剪贴板。'}
+     catch{$('#qrHint').textContent='当前浏览器不支持自动复制，请直接扫码。'}
+   }
+ }
+ $('#qrToggle').onclick=()=>{usingAlt=!usingAlt;renderQr()}
+ renderQr()
+ if(!dlg.open)dlg.showModal()
+}
+function syncOriginSelect(){
+ const sel=$('#origin')
+ if(!sel)return
+ if(!sel.childElementCount){
+   sel.innerHTML=Object.entries(campuses).map(([key,c])=>
+     `<optgroup label="${esc(c.name)}校区">${areaPoints(key).map(p=>`<option value="${p.key}">${esc(c.name)} · ${esc(p.name)}</option>`).join('')}</optgroup>`
+   ).join('')
+ }
+ sel.value=originKey
+}
+function loadAreaSvg(next){
  if(area!==next){
    area=next
    $('#floor').innerHTML=campusPlan(area)
    all('[data-area]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.area===area)))
    resetZoom()
  }
+}
+function switchArea(next){
+ loadAreaSvg(next)
  showPoint()
 }
-function showPoint(key){
+function paintPlan(plan){
+ const origin=pointFor(originKey)
+ if(!plan){
+   highlight('')
+   drawRoute(null,origin?.area===area?origin:null,null)
+   return
+ }
+ if(!plan.cross){
+   loadAreaSvg(plan.to.area)
+   highlight(plan.to.key)
+   drawRoute(plan.leg,plan.from,plan.to,{start:'起',end:'终'})
+   return
+ }
+ if(crossStage==='depart'){
+   loadAreaSvg(plan.depart.area)
+   highlight(plan.depart.from.key)
+   drawRoute(plan.depart.leg,plan.depart.from,plan.depart.to,{start:'起',end:'出'})
+ }else{
+   loadAreaSvg(plan.arrive.area)
+   highlight(plan.arrive.to.key)
+   drawRoute(plan.arrive.leg,plan.arrive.from,plan.arrive.to,{start:'入',end:'终'})
+ }
+}
+function showPoint(key,keepStage=false){
  const p=pointFor(key)
- if(p&&area!==p.area)switchArea(p.area)
- const c=campuses[area]
+ if(!keepStage)crossStage='arrive'
+ const origin=pointFor(originKey)
+ const plan=p&&origin?planNavigation(origin,p):null
  currentPoint=key||''
- highlight(key)
- const query='武汉理工大学'+c.name+'校区'+(p?.name||'')
- const link=p?'https://uri.amap.com/search?city=wuhan&keyword='+encodeURIComponent(query)+'&callnative=0':c.url
- route.innerHTML=`<div class="pinbox">${icon('pin')}</div><div class="location"><b>${p?c.name+' · '+p.name:c.title}</b><p>${p?p.note:c.address+'，点选地标查看详情。'}</p></div>
- <a class="amap" href="${link}" target="_blank" rel="noopener">高德地图 ↗</a>${p?'<button data-action="clear" aria-label="清除选中地点">'+icon('close')+'</button>':''}`
+ currentPlan=plan
+ if(p&&!plan?.cross)loadAreaSvg(p.area)
+ paintPlan(plan)
+ const c=campuses[p?.area||area]
+ const meta=$('#walkmeta')
+ if(meta){
+   meta.textContent=!p?'':plan?.same?'当前就在起点位置':plan?.cross?`跨校区 · 全程约 ${formatDist(plan.meters)} · 步行${plan.walkMin}分 / 骑行${plan.bikeMin}分`:plan?`约 ${formatDist(plan.meters)} · 步行约 ${plan.walkMin} 分钟`:''
+ }
+ const link=p?amapNavUrl(origin,p,campuses):c.url
+ currentLink=link
+ const routeNote=!p
+   ?c.address+'，点选地标查看路线与详情。'
+   :plan?.same
+     ?`${p.note}（当前已设为出发起点）`
+     :plan?.cross
+       ?`跨校区：${campuses[origin.area].name}·${origin.name} → ${c.name}·${p.name}（全程约 ${formatDist(plan.meters)}，步行约 ${plan.walkMin} 分钟 / 骑行约 ${plan.bikeMin} 分钟）。${plan.bridge.hint}`
+       :plan
+         ?`从 ${origin.name} 步行约 ${formatDist(plan.meters)}（约 ${plan.walkMin} 分钟）。${p.note}`
+         :p.note
+ const stages=plan?.cross
+   ?`<div class="stage-tabs" role="group" aria-label="跨校区路线分段"><button class="route-act" data-stage="depart" aria-pressed="${crossStage==='depart'}">① ${campuses[plan.depart.area].name}离校 (${plan.depart.meters}m)</button><button class="route-act" data-stage="arrive" aria-pressed="${crossStage==='arrive'}">③ ${campuses[plan.arrive.area].name}入校 (${plan.arrive.meters}m)</button></div>`
+   :''
+ const bOffices=p?(officesByBuilding.get(p.key)||[]):[]
+ const officeBtn=bOffices.length?`<button class="route-act office-btn" data-action="show-offices" title="查看该楼内的办事处与部门">${icon('book')}<span>楼内办事处 (${bOffices.length})</span></button>`:''
+ route.innerHTML=`<div class="pinbox">${icon('pin')}</div><div class="location"><b>${p?c.name+' · '+p.name:c.title}</b><p>${esc(routeNote)}</p>${stages}</div>
+ <div class="route-ops">${officeBtn}${p&&!plan?.same?'<button class="route-act" data-action="set-origin" title="设为当前出发起点">设为起点</button>':''}<button class="route-act" data-action="qr-map" title="手机扫码导航">${icon('qr')}<span>扫码导航</span></button><a class="amap" href="${link}" target="_blank" rel="noopener">高德地图 ↗</a>${p?'<button data-action="clear" aria-label="清除选中地点">'+icon('close')+'</button>':''}</div>`
+}
+function openOfficesDialog(pointKey){
+ const p=pointFor(pointKey),dlg=$('#officeDialog')
+ if(!p||!dlg)return
+ const list=officesByBuilding.get(p.key)||[]
+ if(!list.length)return
+ const c=campuses[p.area]
+ $('#officeTitle').textContent=`${c.name} · ${p.name}（楼内办事处）`
+ $('#officeSub').textContent=`共收录 ${list.length} 个办事处 / 服务窗口`
+ $('#officeList').innerHTML=list.map(o=>`<article class="officecard">
+  <div class="officecard-head"><span class="floorchip">${esc(o.floor_room||'校内办公区')}</span><strong>${esc(o.office)}</strong>
+  <button type="button" class="office-ask" data-ask-office="${esc(o.building+'的'+o.office+'负责什么业务，怎么办理？')}">咨询小橙</button></div>
+  <p>${esc(o.duties)}</p>
+  <div class="officemeta">${o.hours?`<span>时间：${esc(o.hours)}</span>`:''}${o.phone?`<span>电话：${esc(o.phone)}</span>`:''}${o.materials?`<span>材料：${esc(o.materials)}</span>`:''}</div>
+ </article>`).join('')
+ $('#officeQr').onclick=()=>{
+   dlg.close()
+   const text=trimUtf8(`【${p.name}办事处】`+list.map(o=>`${o.floor_room}${o.office}${o.phone?'('+o.phone.split('/')[0].trim()+')':''}`).join('；'),255)
+   showQr({
+     title:`手机扫码 · ${p.name}办事处清单`,
+     subtitle:`共 ${list.length} 个部门/窗口`,
+     payload:text,
+     hint:'手机相机或微信扫码，即可离线直接查看该楼各层办事处与电话。',
+     copyText:text
+   })
+ }
+ if(!dlg.open)dlg.showModal()
 }
 function buildingFor(id){
- return pointFor(destinations[id]||(id==='C03'?(area==='mf'?'westlib':'lib'):null))
+ if(id==='C03')return pointFor(area==='mf'?'westlib':'lib')
+ if(id==='C09')return pointFor(area==='nh'?'yue':area==='mf'?'westfood':'food')
+ return pointFor(destinations[id])
 }
 function setRoute(id){
  const building=buildingFor(id)
@@ -93,6 +226,7 @@ function findPoint(p){
  if(matchMedia('(max-width:800px)').matches)map.scrollIntoView({block:'start'})
 }
 function campusQuestion(q){
+ if(/有哪些|有什么|哪几个|办事处|部门|办公室|窗口|科室|几楼|楼层|户政|电话|业务|负责|干嘛|怎么办/.test(q))return false
  const clean=norm(q).replace(/武汉理工大学|武理|校区|请问|我想去|怎么去|怎么走|在哪里|在哪儿|在哪边|在哪|在什么地方|怎么到|怎么找|带我去|找一下|导航到|的位置|位置|地图|导览|路线|平面图|^去/g,'')
  if(!clean)return false
  const c=Object.keys(campuses).find(k=>[campuses[k].name,k==='nh'?'南湖南院':k==='jh'?'南湖北院':'马区'].includes(clean))
@@ -276,22 +410,29 @@ async function ask(raw,result){
    if(mine!==askId)return
    if(results)found=merge(results,found)
  }
- active={q,result:found,from,listState}
+ const canAskRag=!local&&!found.f&&!found.id
+ const recentHistory=history.slice(-4,-1).map(h=>({q:h.q,a:h.answerText||h.result?.f?.answer||''})).filter(h=>h.q)
+ active={q,result:found,from,listState,answerText:found.f?.answer||''}
  history.push(active)
  if(history.length>10)history.shift()
  if(input.value.trim()===q)input.value=''
  render()
- if(originalOnly||!$('#brief'))lookup(q,true)
- if(!originalOnly&&$('#brief')){
+ if((originalOnly||!$('#brief'))&&!canAskRag)lookup(q,true)
+ if((!originalOnly&&$('#brief'))||canAskRag){
    const button=$('#read')
    if(button)button.disabled=true
-   const detail={q,expected:found.f?'Q'+String(data.faq.indexOf(found.f)+1).padStart(2,'0'):null}
+   const detail={
+     q,
+     expected:found.f?'Q'+String(data.faq.indexOf(found.f)+1).padStart(2,'0'):null,
+     history:recentHistory,
+     onAnswer:text=>{if(active)active.answerText=text}
+   }
    document.dispatchEvent(new CustomEvent('hall:answered',{detail}))
    try{await detail.pending}
    finally{if(button)button.disabled=false}
-   if(mine!==askId||!button?.isConnected||document.hidden)return
+   if(mine!==askId||document.hidden)return
  }
- if(auto&&$('#read'))read()
+ if(auto&&$('#read')&&!$('#read').disabled)read()
 }
 function read(){const b=$('#read');if(b&&!b.disabled)speak(b.dataset.index,b.querySelector('span'),notice)}
 // Structured office details from hall.json; absent fields are simply omitted.
@@ -311,11 +452,12 @@ function render(){
  const guide=r.entry?'请在校园导览选择校区，点击校门查看方位。':r.help?'服务目录分为教务服务、学生事务和综合服务。选择一项即可查看办理方式和所需材料。':txt
  const details=f?`<p>${esc(f.answer)}</p>${!r.hours&&f.place!=='C07'&&f.needs?'<p class="material"><b>所需材料</b>'+esc(f.needs)+'</p>':''}`:
    p?'<p>暂未收录这项服务的办事指南，请以学校或学院的最新通知为准。</p>':`<p>${guide}</p>`
+ const index=data.faq.indexOf(f)
  const place=building?`<button class="dest" data-action="map" data-point="${building.key}">${icon('map')}${campuses[building.area].name} · ${building.name}</button>`:''
  const ticket=p?.id==='B03'?'宿舍报修':p?.id==='C05'?'失物招领':null
- const links=serviceLinks(f?.answer||'')+place+(ticket?`<button class="dest" data-service="${ticket}">${ticket}登记</button>`:'')
+ const qrBtn=index>=0?`<button class="dest" data-action="qr-guide">${icon('qr')}扫码带走指南</button>`:''
+ const links=serviceLinks(f?.answer||'')+place+qrBtn+(ticket?`<button class="dest" data-service="${ticket}">${ticket}登记</button>`:'')
  const related=r.options?r.options.map(id=>`<button data-id="${id}">${esc(get(id).name)}</button>`).join(''):p?data.faq.map((a,i)=>a.place===p.id&&a!==f?`<button data-f="${i}">${esc(a.title)}</button>`:'').join(''):'<button data-id="C07">学生事务大厅</button><button data-tab="book">查看服务目录</button>'
- const index=data.faq.indexOf(f)
  const summary=index>=0&&!f.verbatim&&!/材料|带什么|带啥|带哪些|哪些证件|需要什么/.test(f.title)
  content.innerHTML=`<div class="answerTop"><button data-action="home">${icon('back')}常见问题</button>${from!=='home'?'<button data-action="return-list">返回列表</button>':history.length>1?'<button data-action="prev">上一问</button>':''}</div>
  <div class="question">${esc(q)}</div>
@@ -327,7 +469,7 @@ function render(){
  if($('#read'))$('#read').onclick=read
  if($('#brief'))$('#brief').onclick=()=>{
    stopSpeech()
-   const detail={q:f.title,expected:'Q'+String(index+1).padStart(2,'0'),manual:true}
+   const detail={q:f.title,expected:'Q'+String(index+1).padStart(2,'0'),manual:true,onAnswer:text=>{if(active)active.answerText=text}}
    document.dispatchEvent(new CustomEvent('hall:answered',{detail}))
  }
  if(building)showPoint(building.key)
@@ -339,7 +481,7 @@ function reset(){
  askId++
  cancelMic();stopSpeech();notice()
  input.value='';history=[];batch=0;active=null
- audioChosen=false;auto=false;audioState();openMap(false);$('#sources').close();switchArea('jh');resetZoom();home()
+ audioChosen=false;auto=false;audioState();openMap(false);$('#sources').close();$('#qrDialog')?.close();$('#officeDialog')?.close();originKey=defaultOrigin.nh;syncOriginSelect();switchArea('jh');resetZoom();home()
  $('#prompt').close();idle=Date.now()
  window.scrollTo(0,0)
 }
@@ -347,6 +489,17 @@ function actions(e){
  const b=e.target.closest('button')
  if(!b||!data)return
  const d=b.dataset
+ if(d.askOffice){
+   $('#officeDialog')?.close()
+   openMap(false)
+   ask(d.askOffice)
+   return
+ }
+ if(d.stage&&currentPlan?.cross){
+   crossStage=d.stage
+   showPoint(currentPoint,true)
+   return
+ }
  if(d.area){
    switchArea(d.area)
    if(tab==='find'&&$('#filter')){zone=d.area;$('#filter').value='';filter()}
@@ -369,6 +522,48 @@ function actions(e){
  case 'home':askId++;stopSpeech();cancelMic();notice();history=[];home();setRoute();break
  case 'shuffle':batch=(batch+1)%batches.length;suggestions();break
  case 'clear':switchArea(area);break
+ case 'show-offices':
+   if(currentPoint)openOfficesDialog(currentPoint)
+   break
+ case 'set-origin':
+   if(currentPoint&&pointFor(currentPoint)){
+     originKey=currentPoint
+     syncOriginSelect()
+     showPoint(currentPoint)
+     notice('已将「'+campuses[pointFor(currentPoint).area].name+' · '+pointFor(currentPoint).name+'」设为当前出发起点。')
+   }
+   break
+ case 'qr-map':{
+   const p=pointFor(currentPoint),origin=pointFor(originKey),c=campuses[p?.area||area]
+   const sub=p?(currentPlan&&!currentPlan.same?`${campuses[origin.area].name}·${origin.name} → ${c.name}·${p.name}（约 ${formatDist(currentPlan.meters)}，步行约 ${currentPlan.walkMin} 分钟）`:`${c.name} · ${p.name}`):c.title
+   showQr({
+     title:currentPlan?.cross?'手机扫码 · 高德跨校区导航':'手机扫码 · 高德地图导航',
+     subtitle:sub,
+     payload:currentLink||c.url,
+     hint:'微信或手机相机扫码，即可在手机高德地图直接开启起点到终点导航。'
+   })
+   break
+ }
+ case 'qr-guide':{
+   const f=active?.result?.f||data.faq.find(a=>a.place===active?.result?.id)
+   const idx=data.faq.indexOf(f)
+   if(idx<0)break
+   const code='Q'+String(idx+1).padStart(2,'0')
+   const textNote=trimUtf8(`【${f.title}】${f.needs?'材料：'+f.needs+'。':''}${f.answer}`,255)
+   const base=getShareOrigin()
+   const webUrl=base?`${base}/?faq=${code}`:''
+   showQr({
+     title:'手机扫码 · 带走办事指南',
+     subtitle:f.title,
+     payload:webUrl||textNote,
+     hint:webUrl?'同局域网/校园网手机扫码即可打开完整指南；若不在校内局域网，可切换下方离线纯文字清单。':'手机相机或微信扫码，即可离线直接读取办事要点与所需材料。',
+     altPayload:webUrl?textNote:'',
+     altLabel:'切换为离线纯文字清单',
+     primaryLabel:'切换为局域网网页链接',
+     copyText:textNote
+   })
+   break
+ }
  case 'prev':askId++;history.pop();active=history.at(-1);stopSpeech();render();break
  case 'return-list':askId++;showList(active.from,active.listState);break
  case 'map':showPoint(d.point);if(matchMedia('(max-width: 600px)').matches)map.scrollIntoView({block:'start'});else openMap(true);break
@@ -382,6 +577,27 @@ async function init(){
  data=await catalogue(data)
  $('#references').onclick=()=>$('#sources').showModal()
  $('#closeSources').onclick=()=>$('#sources').close()
+ $('#closeQr').onclick=()=>$('#qrDialog').close()
+ $('#closeOffices').onclick=()=>$('#officeDialog').close()
+ $('#closeOfficesTop').onclick=()=>$('#officeDialog').close()
+ fetch('offices',{cache:'no-store'}).then(r=>r.ok?r.json():fetch('offices.json').then(x=>x.ok?x.json():null)).then(doc=>{
+   for(const o of (doc?.offices||[])){
+     if(!o?.building_key)continue
+     if(!officesByBuilding.has(o.building_key))officesByBuilding.set(o.building_key,[])
+     officesByBuilding.get(o.building_key).push(o)
+   }
+   if(currentPoint)showPoint(currentPoint,true)
+ }).catch(()=>{})
+ document.addEventListener('hall:qr',e=>{if(e.detail)showQr(e.detail)})
+ $('#origin').onchange=e=>{
+   originKey=e.target.value
+   showPoint(currentPoint)
+ }
+ syncOriginSelect()
+ fetch('health',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(h=>{
+   if(h?.share_url){shareOrigin=h.share_url;window.hallShareOrigin=shareOrigin}
+   else if(!isLoopbackHost(location.hostname))window.hallShareOrigin=location.origin
+ }).catch(()=>{if(!isLoopbackHost(location.hostname))window.hallShareOrigin=location.origin})
  const locate=e=>{
    const marker=e.target.closest('[data-poi]')
    if(marker)showPoint(marker.dataset.poi)
@@ -391,6 +607,22 @@ async function init(){
    if(e.target.matches('[data-poi]')&&['Enter',' '].includes(e.key)){e.preventDefault();locate(e)}
  })
  home();setRoute();resetZoom()
+ const params=new URLSearchParams(location.search)
+ const deepLookup=params.get('lookup')
+ const deepFaq=params.get('faq')
+ const deepPoint=params.get('point')
+ if(deepLookup&&/^[A-F0-9]{20}$/i.test(deepLookup.trim())){
+   history.replaceState(null,'',location.pathname)
+   service('进度查询',deepLookup.trim().toUpperCase())
+ }else if(deepFaq&&/^Q\d+$/i.test(deepFaq.trim())){
+   const idx=parseInt(deepFaq.trim().slice(1),10)-1
+   if(idx>=0&&idx<data.faq.length){
+     const f=data.faq[idx]
+     ask(f.title,{id:f.place,f})
+   }
+ }else if(deepPoint&&pointFor(deepPoint)){
+   showPoint(deepPoint)
+ }
  document.addEventListener('click',actions)
  $('#maptoggle').onclick=()=>openMap(!map.classList.contains('big'))
  $('#audio').onclick=()=>{audioChosen=true;auto=!auto;finishVoice();stopSpeech();audioState();notice(auto?'已开启自动朗读':'已关闭自动朗读');if(auto){if(tab==='service')content.querySelector('.case')?.readPrompt?.();else read()}}
@@ -431,13 +663,13 @@ async function init(){
    }
  })
  document.addEventListener('keydown',e=>{
-   if(e.key==='Escape'&&!$('#sources').open)openMap(false)
+   if(e.key==='Escape'&&!$('#sources').open&&!$('#qrDialog').open&&!$('#officeDialog').open)openMap(false)
  })
  for(const type of ['pointerdown','keydown','input','wheel','touchmove'])document.addEventListener(type,()=>idle=Date.now(),{passive:true})
  $('#stay').onclick=()=>{$('#prompt').close();idle=Date.now()}
  $('#leave').onclick=reset
  setInterval(()=>{
-   if(!active&&!input.value&&!currentPoint&&area==='jh'&&!$('#sources').open&&tab==='home'&&!auto&&!map.classList.contains('big'))return
+   if(!active&&!input.value&&!currentPoint&&area==='jh'&&!$('#sources').open&&!$('#qrDialog').open&&!$('#officeDialog').open&&tab==='home'&&!auto&&!map.classList.contains('big'))return
    if(Date.now()-idle>120000)reset()
    else if(Date.now()-idle>105000&&!$('#prompt').open)$('#prompt').showModal()
  },1000)
@@ -457,5 +689,5 @@ async function init(){
  })
 }
 init().catch(err=>{console.error(err);content.innerHTML='<p>无法加载服务资料，请检查连接后刷新。</p><button id="retry">重新加载</button>';$('#retry').onclick=()=>location.reload()})
-// public/flow.js drives the guided flow and needs the map without a chat turn
-window.hallMap={setRoute,openMap}
+// public/flow.js and public/llm.js drive the map without creating a chat turn
+window.hallMap={setRoute,openMap,showPoint}

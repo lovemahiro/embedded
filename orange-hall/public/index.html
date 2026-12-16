@@ -45,6 +45,11 @@
     <div class="legend" role="group" aria-label="选择校区">
       <button data-area="jh">鉴湖</button><button data-area="mf">马房山</button><button data-area="nh">南湖</button>
     </div>
+    <div class="originbar">
+      <label for="origin"><i data-icon="flag"></i>当前起点</label>
+      <select id="origin" aria-label="选择出发起点"></select>
+      <span id="walkmeta" aria-live="polite"></span>
+    </div>
     <div id="view"><div id="floor"></div></div>
     <div class="credits"><span>方位示意 · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap 贡献者</a></span><button id="references">地图资料</button></div>
     <div id="route" aria-live="polite"></div>
@@ -61,6 +66,26 @@
 <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">道路与建筑数据 · OpenStreetMap / ODbL ↗</a>
 <p>地点名称和出入口参考高德地图。迎新期间的通行措施仅适用于通知所列日期。</p>
 <button id="closeSources">返回地图</button>
+</dialog>
+<dialog id="qrDialog" aria-label="手机扫码带走">
+<h2 id="qrTitle">手机扫码带走</h2>
+<p id="qrSub"></p>
+<div id="qrBox" class="qrbox"></div>
+<p id="qrHint" class="qrhint"></p>
+<div class="qractions">
+  <button id="qrToggle" type="button" hidden></button>
+  <button id="qrCopy" type="button" hidden>复制内容</button>
+  <button id="closeQr" type="button">关闭</button>
+</div>
+</dialog>
+<dialog id="officeDialog" aria-label="楼内办事处列表">
+<div class="officehead"><div><h2 id="officeTitle">楼内办事处</h2><p id="officeSub"></p></div><button id="closeOfficesTop" type="button" aria-label="关闭"><i data-icon="close"></i></button></div>
+<div id="officeList" class="officelist"></div>
+<p class="officenote">信息依据武汉理工大学官网公开资料整理，具体房号与窗口以现场楼层索引牌为准。</p>
+<div class="qractions">
+  <button id="officeQr" type="button">扫码带走楼栋清单</button>
+  <button id="closeOffices" type="button">关闭</button>
+</div>
 </dialog>
 <dialog id="prompt"><h2>还需要帮助吗？</h2><p>为保护隐私，即将清空本次咨询记录。</p><button id="stay">继续咨询</button><button id="leave">结束咨询</button></dialog>
 <script type="application/json" id="catalog">{}</script>

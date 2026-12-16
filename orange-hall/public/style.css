@@ -478,3 +478,84 @@ body.doing #map{display:none}
 }
 
 @media(any-pointer:coarse){.legend button{min-height:44px}}
+
+/* Campus route bar & animated walking path */
+.originbar{display:flex;align-items:center;gap:.55rem;flex-wrap:wrap;padding:.35rem var(--pad) .55rem;background:white;border-bottom:1px solid var(--edge);font-size:.86rem;color:#41566e}
+.originbar label{display:inline-flex;align-items:center;gap:5px;font-weight:650;white-space:nowrap}
+.originbar label svg{width:1.05em;height:1.05em;color:#147762}
+.originbar select{font:inherit;color:#202e45;background:#f3f6fa;border:1px solid #d5dfea;border-radius:9px;padding:.32em .65em;min-height:2.1rem;max-width:12rem;cursor:pointer}
+.originbar select:focus-visible{outline:2px solid var(--orange)}
+#walkmeta{margin-left:auto;font-weight:700;color:var(--deep);background:#fff1e6;padding:.24em .68em;border-radius:999px;font-size:.82rem;white-space:nowrap}
+#walkmeta:empty{display:none}
+.poi[data-origin=true] rect{stroke:#147762;stroke-width:2.5;fill:#edf9f4}
+.poi[data-origin=true] text{fill:#105e4d}
+.poi[data-origin=true][aria-pressed=true] rect{fill:#c34712;stroke:#fff}
+.poi[data-origin=true][aria-pressed=true] text{fill:#fff}
+.walk-casing{fill:none;stroke:#fff;stroke-width:8.5;stroke-linecap:round;stroke-linejoin:round;opacity:.92}
+.walk-line{fill:none;stroke:var(--orange);stroke-width:4.6;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:10 8;animation:walkDash 1.1s linear infinite}
+.walk-pulse{transform-box:fill-box;transform-origin:center;animation:walkPulse 1.6s ease-out infinite}
+@keyframes walkDash{to{stroke-dashoffset:-36}}
+@keyframes walkPulse{0%{transform:scale(.85);opacity:.9}100%{transform:scale(1.65);opacity:0}}
+.route-ops{display:flex;align-items:center;gap:.4rem;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end}
+#route .route-act{width:auto;height:auto;min-height:2.25rem;padding:.45em .72em;border-radius:10px;background:#f1f5fa;color:#2c435e;font-size:.82rem;font-weight:600;white-space:nowrap;margin-left:0}
+#route .route-act:hover{background:#fff0e5;color:var(--deep)}
+#route .route-ops>button:last-child:not(.route-act){margin-left:0}
+.stage-tabs{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+#route .stage-tabs button{min-height:1.85rem;padding:.22em .62em;font-size:.78rem;border:1px solid #d7e2ec}
+#route .stage-tabs button[aria-pressed=true]{background:#146456;color:#fff;border-color:transparent}
+
+/* Offline QR code dialog & ticket receipt QR */
+#qrDialog{margin:auto;width:min(92vw,24.5rem);text-align:center;padding:26px 24px 22px}
+#qrDialog h2{font-size:1.15rem}
+#qrDialog #qrSub{margin:8px 0 14px;font-size:.9rem;color:#3d5066;line-height:1.45}
+.qrbox{display:flex;justify-content:center;align-items:center;padding:12px;background:#fff;border:1px solid var(--edge);border-radius:16px;margin:0 auto;width:fit-content}
+.qrbox .qrcode{width:min(62vw,224px);height:min(62vw,224px);display:block}
+.qrhint{margin:12px 0 16px;font-size:.84rem;color:var(--muted);line-height:1.55}
+.qractions{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+#qrDialog .qractions button{margin:0;padding:10px 16px;font-size:.88rem;font-weight:600;background:#eef3f9;color:#2c435e}
+#qrDialog .qractions #closeQr{background:#c64512;color:#fff}
+.receipt-wrap{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.receipt-main{flex:1;min-width:210px}
+.receipt-ops{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.receipt-ops button{background:#fff;border:1px solid #f0cfb6;color:#9d3708;border-radius:10px;padding:.35em .8em;min-height:38px;font-size:.86rem}
+.receipt-ops button:hover{background:#ffe5d1}
+.receipt-qr{width:108px;height:108px;padding:6px;background:#fff;border:1px solid #f0cfb6;border-radius:12px;flex-shrink:0}
+.receipt-qr .qrcode{width:100%;height:100%;display:block}
+@media(max-width:1050px){
+ .originbar{padding:.3rem 12px .45rem;gap:.4rem}
+ #route .route-act span{display:none}
+}
+@media(max-width:600px){
+ .receipt-qr{width:92px;height:92px}
+}
+
+/* Hybrid RAG & office citation badges */
+.rag-meta{margin-top:.7rem;display:flex;flex-direction:column;gap:6px}
+.rag-badge{display:inline-flex;align-self:flex-start;font-size:.78rem;font-weight:650;padding:.24em .68em;border-radius:999px;background:#e4f5ef;color:#125e55}
+.rag-badge.guide{background:#fff1e6;color:#a53c0c}
+.rag-sources{display:flex;flex-wrap:wrap;gap:6px}
+.rag-src{font-size:.78rem;color:#4a5e75;background:#f2f5f9;border:1px solid var(--edge);border-radius:8px;padding:.18em .55em}
+.reply p.streaming::after{content:'▍';display:inline-block;margin-left:2px;color:var(--orange);animation:blink .9s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+
+/* Building office directory dialog */
+#route .office-btn{background:#fff1e6;color:var(--deep);border:1px solid #ffd4b8}
+#route .office-btn:hover{background:#ffe2cd}
+#officeDialog{margin:auto;width:min(94vw,38rem);max-height:86vh;display:flex;flex-direction:column;padding:22px 24px 20px}
+#officeDialog:not([open]){display:none}
+.officehead{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;border-bottom:1px solid var(--edge);padding-bottom:12px}
+.officehead h2{font-size:1.15rem}
+.officehead p{margin:4px 0 0;font-size:.86rem;color:var(--muted)}
+.officehead button{width:2.2rem;height:2.2rem;border-radius:10px;background:#f3f6fa;margin:0;padding:0;color:#415673}
+.officelist{flex:1;overflow:auto;display:flex;flex-direction:column;gap:10px;margin:14px 0;padding-right:2px}
+.officecard{background:#f8fafd;border:1px solid var(--edge);border-radius:14px;padding:12px 14px;text-align:left}
+.officecard-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+.floorchip{background:#e4f5ef;color:#125e55;font-size:.78rem;font-weight:700;padding:.2em .6em;border-radius:8px}
+.officecard-head strong{font-size:.96rem;color:#202e45}
+.officecard .office-ask{margin:0 0 0 auto;background:#fff0e5;color:var(--deep);font-size:.8rem;font-weight:650;padding:.32em .72em;border-radius:9px;min-height:32px}
+.officecard .office-ask:hover{background:#ffdcc4}
+.officecard p{margin:0;font-size:.88rem;line-height:1.6;color:#2d3f55}
+.officemeta{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:8px;font-size:.8rem;color:var(--muted)}
+.officenote{margin:0 0 14px;font-size:.78rem;color:var(--muted);line-height:1.5}
+#officeDialog .qractions button{margin:0;padding:10px 16px;font-size:.88rem;font-weight:600;background:#eef3f9;color:#2c435e}
+#officeDialog .qractions #closeOffices{background:#c64512;color:#fff}
