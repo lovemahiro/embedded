@@ -1189,6 +1189,16 @@ class Handler(BaseHTTPRequestHandler):
             if not self.authorized():
                 return self.reply(403)
             return self.send_json({"items": kb.offices_list()})
+        if path == "/admin/api/students/preview":
+            if not self.authorized():
+                return self.reply(403)
+            try:
+                status, preview = vision_request("/face/preview", timeout=2.5)
+            except (OSError, ValueError, http.client.HTTPException):
+                return self.send_error_json(503, "正在等待香橙派摄像头服务…")
+            if status != 200:
+                return self.send_error_json(503, preview.get("error") or "摄像头画面暂不可用。")
+            return self.send_json(preview)
         if path == "/admin/api/students":
             if not self.authorized():
                 return self.reply(403)

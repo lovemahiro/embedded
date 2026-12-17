@@ -83,6 +83,17 @@
         <p id="stu-note" class="note" role="status"></p>
       </div>
     </div>
+    <dialog id="stu-preview" class="face-preview" aria-labelledby="stu-preview-title">
+      <div class="face-preview-head">
+        <h3 id="stu-preview-title">香橙派摄像头</h3>
+        <button id="stu-preview-stop" type="button" class="small" autofocus>取消录入</button>
+      </div>
+      <div class="face-preview-frame">
+        <canvas id="stu-preview-image" aria-label="香橙派摄像头实时画面" hidden></canvas>
+        <span id="stu-preview-wait">正在等待摄像头画面…</span>
+      </div>
+      <p id="stu-preview-note" role="status" aria-live="polite">请正对镜头。画面清晰后将自动录入。</p>
+    </dialog>
     <div class="tablewrap">
       <table class="recenttable">
         <thead><tr><th>学号</th><th>姓名</th><th>宿舍位置</th><th>学院</th><th>录入时间</th><th>操作</th></tr></thead>

@@ -548,27 +548,123 @@ function renderStudents(){
  </tr>`).join(''):'<tr><td colspan="6" class="empty">暂未录入测试学生，可用上方按钮采集录入。</td></tr>'
 }
 
-async function enrollStudent(imageB64=''){
+function studentDetails(){
  const student_no=$('#stu-no').value.trim()
  const name=$('#stu-name').value.trim()
  const dorm=$('#stu-dorm').value.trim()
  const college=$('#stu-college').value.trim()
- if(!student_no||!name){flashStudent('请先填写测试学号和姓名。');return}
- flashStudent(imageB64?'正在提取照片人脸特征…':'请面向香橙派摄像头，正在通过昇腾 NPU 采集特征…')
+ if(!student_no||!name){flashStudent('请先填写测试学号和姓名。');return null}
+ return {student_no,name,dorm,college}
+}
+
+async function saveStudent(details, imageB64){
+ const headers={'Accept':'application/json','Content-Type':'application/json'}
+ if(token())headers['X-Admin-Token']=token()
+ const res=await fetch('/admin/api/students',{
+  method:'POST',headers,body:JSON.stringify({...details,image_b64:imageB64})
+ })
+ if(res.status===403)throw new Error('forbidden')
+ if(!res.ok)throw new Error(await res.text()||'录入失败，请重试。')
+ const data=await res.json()
+ for(const selector of ['#stu-no','#stu-name','#stu-dorm','#stu-college'])$(selector).value=''
+ flashStudent(`录入成功：${data.student.name}（${data.student.student_no}），仅保存人脸特征。`)
+}
+
+function reportEnrollmentError(err){
+ if(err.message==='forbidden'){
+  if(tokenMode&&!currentUser)askToken('口令不正确，请重新输入。')
+  else flashStudent('当前账号没有录入权限。')
+ }else{
+  flashStudent(err instanceof TypeError?'网络或服务异常，请确认香橙派视觉服务已启动。':err.message)
+ }
+}
+
+async function enrollStudent(imageB64){
+ const details=studentDetails()
+ if(!details)return
+ flashStudent('正在提取照片人脸特征…')
  try{
-  const body={student_no,name,dorm,college}
-  if(imageB64)body.image_b64=imageB64
-  const headers={'Accept':'application/json','Content-Type':'application/json'}
-  if(token())headers['X-Admin-Token']=token()
-  const res=await fetch('/admin/api/students',{method:'POST',headers,body:JSON.stringify(body)})
-  if(res.status===403){askToken('口令不正确，请重新输入。');return}
-  if(!res.ok){flashStudent((await res.text())||'录入失败，请重试。');return}
-  const data=await res.json()
-  ;['#stu-no','#stu-name','#stu-dorm','#stu-college'].forEach(s=>{$(s).value=''})
-  flashStudent(`录入成功：${data.student.name}（${data.student.student_no}，引擎 ${data.backend||'OK'}），仅保存特征向量。`)
+  await saveStudent(details,imageB64)
   await load()
- }catch{
-  flashStudent('网络或服务异常，请确认香橙派 presence 服务已启动。')
+ }catch(err){
+  reportEnrollmentError(err)
+ }
+}
+
+let previewInProgress=false
+
+async function previewEnrollment(){
+ const details=studentDetails()
+ if(!details||previewInProgress)return
+ const dialog=$('#stu-preview')
+ if(dialog.open)return
+ const canvas=$('#stu-preview-image'), placeholder=$('#stu-preview-wait')
+ const note=$('#stu-preview-note'), stop=$('#stu-preview-stop')
+ const controller=new AbortController()
+ const updateNote=(message,ready=false)=>{
+  if(note.textContent!==message)note.textContent=message
+  note.dataset.ready=String(ready)
+ }
+ let saving=false, previousFrame=null, readyFrames=0
+ const cancel=e=>{if(saving)e.preventDefault()}
+ dialog.addEventListener('cancel',cancel)
+ dialog.addEventListener('close',()=>controller.abort(),{once:true})
+ stop.onclick=()=>dialog.close()
+ canvas.hidden=true
+ placeholder.hidden=false
+ updateNote('请正对镜头。画面清晰后将自动录入。')
+ dialog.showModal()
+ previewInProgress=true
+ try{
+  while(dialog.open&&!controller.signal.aborted){
+   let frame
+   try{
+    frame=await call('/admin/api/students/preview',{cache:'no-store',signal:controller.signal})
+    if(!dialog.open||controller.signal.aborted)return
+    if(frame.frame_ts!==previousFrame){
+     const bytes=Uint8Array.from(atob(frame.jpeg),letter=>letter.charCodeAt(0))
+     const bitmap=await createImageBitmap(new Blob([bytes],{type:'image/jpeg'}))
+     try{
+      if(!dialog.open||controller.signal.aborted)return
+      canvas.width=bitmap.width
+      canvas.height=bitmap.height
+      canvas.getContext('2d').drawImage(bitmap,0,0)
+     }finally{bitmap.close()}
+     canvas.hidden=false
+     placeholder.hidden=true
+     previousFrame=frame.frame_ts
+     readyFrames=frame.ready?readyFrames+1:0
+     updateNote(frame.ready?'正脸清晰，请保持不动。':frame.hint,frame.ready)
+    }
+   }catch(err){
+    if(!dialog.open||controller.signal.aborted)return
+    if(err.message==='forbidden'||err.message==='unauthorized')throw err
+    readyFrames=0
+    canvas.hidden=true
+    placeholder.hidden=false
+    updateNote('正在重新连接摄像头…')
+   }
+   if(readyFrames>=2){
+    saving=true
+    stop.disabled=true
+    updateNote('正脸清晰，正在录入…',true)
+    await saveStudent(details,frame.jpeg)
+    dialog.close()
+    await load()
+    return
+   }
+   await new Promise(resolve=>setTimeout(resolve,300))
+  }
+ }catch(err){
+  dialog.close()
+  reportEnrollmentError(err)
+ }finally{
+  controller.abort()
+  dialog.removeEventListener('cancel',cancel)
+  canvas.width=0
+  canvas.height=0
+  stop.disabled=false
+  previewInProgress=false
  }
 }
 
@@ -669,7 +765,7 @@ function init(){
   $('#kb').scrollIntoView({behavior:'smooth',block:'start'})
   setTimeout(()=>$('#new-answer').focus(),260)
  })
- $('#stu-cam').onclick=()=>enrollStudent('')
+ $('#stu-cam').onclick=previewEnrollment
  $('#stu-upload').onclick=()=>$('#stu-photo').click()
  $('#stu-photo').onchange=e=>{
   const file=e.target.files?.[0]

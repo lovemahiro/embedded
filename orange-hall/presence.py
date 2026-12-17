@@ -454,6 +454,8 @@ def _start_vision_server(backend_name: str):
             self.wfile.write(raw)
 
         def do_GET(self):
+            if self.path == "/face/preview":
+                return self.preview()
             if self.path != "/status":
                 return self._json(404, {"error": "not found"})
             eng = _get_face_engine(backend_name)
@@ -465,6 +467,31 @@ def _start_vision_server(backend_name: str):
                 "face_available": eng is not None,
                 "face_backend": eng.backend if eng else "",
                 **live,
+            })
+
+        def preview(self):
+            with _LIVE_LOCK:
+                frame = _LIVE["frame"]
+                ts = _LIVE["ts"]
+            if frame is None or time.time() - ts > 3.0:
+                return self._json(503, {"error": "正在等待香橙派摄像头画面…"})
+            height, width = frame.shape[:2]
+            scale = min(1.0, 720 / max(width, height))
+            if scale < 1:
+                frame = cv2.resize(frame, (int(width * scale), int(height * scale)),
+                                   interpolation=cv2.INTER_AREA)
+            eng = _get_face_engine(backend_name)
+            if eng is None:
+                hint = "人脸录入模型尚未就绪。"
+            else:
+                with _FACE_LOCK:
+                    hint = eng.enrollment_hint(frame)
+            ok, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 83])
+            if not ok:
+                return self._json(503, {"error": "摄像头画面暂时无法显示。"})
+            return self._json(200, {
+                "jpeg": base64.b64encode(jpeg.tobytes()).decode("ascii"),
+                "frame_ts": ts, "ready": not hint, "hint": hint,
             })
 
         def do_POST(self):

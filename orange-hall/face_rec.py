@@ -200,16 +200,18 @@ class FaceEngine:
         self.folder = Path(folder)
         self._yunet = None
         self._haar = None
+        self._eye = None
         self._rec = None
         self.backend = ""
         self._load(share_acl_context)
 
     def _load(self, share_acl_context: bool):
-        cv2, _ = _import_cv2_np()
+        cv2, np = _import_cv2_np()
         yunet_path = self.folder / "face_detection_yunet_2023mar.onnx"
         if yunet_path.is_file() and hasattr(cv2, "FaceDetectorYN"):
             try:
                 self._yunet = cv2.FaceDetectorYN.create(str(yunet_path), "", (320, 320), 0.72, 0.3, 10)
+                self._yunet.detect(np.zeros((320,320,3), dtype=np.uint8))
             except Exception:
                 self._yunet = None
         for d in (getattr(getattr(cv2, "data", None), "haarcascades", ""),
@@ -221,6 +223,9 @@ class FaceEngine:
                 c = cv2.CascadeClassifier(str(p))
                 if not c.empty():
                     self._haar = c
+                    eye = cv2.CascadeClassifier(str(Path(d) / "haarcascade_eye_tree_eyeglasses.xml"))
+                    if not eye.empty():
+                        self._eye = eye
                     break
         om_path = self.folder / "sface_npu.om"
         onnx_path = self.folder / "face_recognition_sface_2021dec.onnx"
@@ -237,6 +242,40 @@ class FaceEngine:
 
     def available(self) -> bool:
         return self._rec is not None and (self._yunet is not None or self._haar is not None)
+
+    def enrollment_hint(self, img):
+        """Return a pose or image quality prompt, or an empty string when ready."""
+        if self._haar is None or self._eye is None:
+            return "正脸检测组件暂不可用，请检查香橙派的 OpenCV 模型。"
+        cv2, _ = _import_cv2_np()
+        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+        faces = self._haar.detectMultiScale(cv2.equalizeHist(gray), 1.1, 5, minSize=(56, 56))
+        if len(faces) > 1:
+            return "请只留一位录入者在画面内。"
+        if not len(faces):
+            return "请正对摄像头，把整张脸移到画面中央。"
+        x, y, w, h = map(int, faces[0])
+        if min(w, h) < 96:
+            return "请稍微靠近摄像头。"
+        if x < 8 or y < 8 or x + w > gray.shape[1] - 8 or y + h > gray.shape[0] - 8:
+            return "请往画面中央移动，让整张脸进入画面。"
+        face = gray[y:y + h, x:x + w]
+        if not 50 <= float(face.mean()) <= 225:
+            return "请调整光线，避免背光或强光直射。"
+        detail = cv2.resize(face, (112, 112))
+        if cv2.Laplacian(detail, cv2.CV_64F).var() < 38:
+            return "画面有些模糊，请保持不动，等待摄像头对焦。"
+        eyes = self._eye.detectMultiScale(cv2.equalizeHist(face[:int(h * .62)]),
+                                          1.1, 4, minSize=(max(12, w // 10), max(12, h // 10)))
+        centers = sorted((ex + ew / 2, ey + eh / 2) for ex, ey, ew, eh in eyes)
+        for i, (left, ly) in enumerate(centers):
+            for right, ry in centers[i + 1:]:
+                if (.12 * w <= left < .46 * w and .54 * w < right <= .88 * w
+                        and .26 * w <= right - left <= .70 * w
+                        and abs((left + right) / 2 - w / 2) < .14 * w
+                        and abs(ly - ry) < .12 * h):
+                    return ""
+        return "请平视摄像头，保持头部端正，并露出双眼。"
 
     def _detect_face(self, img):
         cv2, _ = _import_cv2_np()
