@@ -171,6 +171,12 @@ function paint() {
     ? `<div class="flowplace"><span>${esc(placeName(item.place))}</span>
       <button class="flowgoto" data-flow="map">${icon('map')}查看办理地点</button></div>`
     : ''
+  const selfPreset = flow.id === 'card-replace'
+    ? (step === 1 ? '校园卡挂失' : step === 3 ? '校园卡补办' : '')
+    : ''
+  const selfAct = selfPreset
+    ? `<div class="flowself-wrap"><button class="flowself" data-flow="self" data-preset="${esc(selfPreset)}">${icon('face')}刷脸在线提交「${esc(selfPreset)}」工单</button></div>`
+    : ''
   content.scrollTop = 0
   content.innerHTML = `<div class="flow" aria-label="${esc(flow.title)}流程">
  <div class="flowhead"><div><h2>${esc(flow.title)}</h2><p class="flowsub">第 ${step} 步 / 共 ${total} 步</p></div>
@@ -182,6 +188,7 @@ function paint() {
   <p class="flowdetail">${esc(item.detail)}</p>
   ${materials.length ? `<div class="flowmats"><b>这一步要带</b>${ticks}</div>` : ''}
   ${place}
+  ${selfAct}
   ${item.tip ? `<p class="flowtip">${icon('info')}<span>${esc(item.tip)}</span></p>` : ''}
  </div>
  <div class="flownav"><button class="flowback" data-flow="back"${step <= 1 ? ' disabled' : ''}>${icon('back')}上一步</button>
@@ -289,6 +296,12 @@ function act(name, button) {
   if (name === 'open') return open(button.dataset.flowId || index?.[0]?.id)
   if (!flow) return
   if (name === 'map') return showRoute()
+  if (name === 'self') {
+    const preset = button.dataset.preset || '校园卡补办'
+    close('exit')
+    document.dispatchEvent(new CustomEvent('hall:service', {detail: {kind: '证件申办', preset}}))
+    return
+  }
   if (name === 'exit') return close('exit')
   if (name === 'restart') return restart()
   if (name === 'back') return back()

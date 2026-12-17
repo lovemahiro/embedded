@@ -1,4 +1,4 @@
-import {shortcuts,openTicket} from './tickets.js'
+import {shortcuts,openTicket,faceSession,identifyFace,clearFaceSession} from './tickets.js'
 import {intent} from './fill.js'
 import {resolve} from './guide.js'
 import {directory,serviceLinks} from './directory.js'
@@ -446,9 +446,17 @@ function render(){
    p?'<p>暂未收录这项服务的办事指南，请以学校或学院的最新通知为准。</p>':`<p>${guide}</p>`
  const index=data.faq.indexOf(f)
  const place=building?`<button class="dest" data-action="map" data-point="${building.key}">${icon('map')}${campuses[building.area].name} · ${building.name}</button>`:''
- const ticket=p?.id==='B03'?'宿舍报修':p?.id==='C05'?'失物招领':null
+ const ticketMap={
+  B01:['证件申办','校园卡补办','刷脸自助补办校园卡'],
+  B04:['证件申办','学生证补办','刷脸自助补办学生证'],
+  A03:['证件申办','在读证明开具','刷脸自助申办在读证明'],
+  B03:['宿舍报修','','宿舍报修登记'],
+  C05:['失物招领','','失物招领登记'],
+ }
+ const ticket=ticketMap[p?.id]||null
  const qrBtn=index>=0?`<button class="dest" data-action="qr-guide">${icon('qr')}扫码带走指南</button>`:''
- const links=serviceLinks(f?.answer||'')+place+qrBtn+(ticket?`<button class="dest" data-service="${ticket}">${ticket}登记</button>`:'')
+ const ticketBtn=ticket?`<button class="dest${ticket[0]==='证件申办'?' dest-face':''}" data-service="${ticket[0]}"${ticket[1]?` data-service-preset="${ticket[1]}"`:''}>${ticket[0]==='证件申办'?icon('face'):''}${ticket[2]}</button>`:''
+ const links=serviceLinks(f?.answer||'')+place+qrBtn+ticketBtn
  const related=r.options?r.options.map(id=>`<button data-id="${id}">${esc(get(id).name)}</button>`).join(''):p?data.faq.map((a,i)=>a.place===p.id&&a!==f?`<button data-f="${i}">${esc(a.title)}</button>`:'').join(''):'<button data-id="C07">学生事务大厅</button><button data-tab="book">查看服务目录</button>'
  const summary=index>=0&&!f.verbatim&&!/材料|带什么|带啥|带哪些|哪些证件|需要什么/.test(f.title)
  content.innerHTML=`<div class="answerTop"><button data-action="home">${icon('back')}常见问题</button>${from!=='home'?'<button data-action="return-list">返回列表</button>':history.length>1?'<button data-action="prev">上一问</button>':''}</div>
@@ -471,7 +479,7 @@ function render(){
 }
 function reset(){
  askId++
- cancelMic();stopSpeech();notice()
+ cancelMic();stopSpeech();notice();clearFaceSession()
  input.value='';history=[];batch=0;active=null
  audioChosen=false;auto=false;audioState();openMap(false);$('#sources').close();$('#qrDialog')?.close();$('#officeDialog')?.close();originKey=defaultOrigin.nh;syncOriginSelect();switchArea('jh');resetZoom();home()
  $('#prompt').close();idle=Date.now()
@@ -498,7 +506,7 @@ function actions(e){
    return
  }
  if(d.locate){findPoint(pointFor(d.locate));return}
- if(d.service)return service(d.service)
+ if(d.service)return service(d.service,d.servicePreset||'')
  if(d.action==='finish')return reset()
  if(d.tab)return showTab(d.tab)
  if('zone' in d){zone=d.zone;filter();if(tab==='find'&&zone)switchArea(zone);return}
@@ -581,6 +589,50 @@ async function init(){
    if(currentPoint)showPoint(currentPoint,true)
  }).catch(()=>{})
  document.addEventListener('hall:qr',e=>{if(e.detail)showQr(e.detail)})
+ document.addEventListener('hall:service',e=>{
+   const d=e.detail
+   if(d?.kind)service(d.kind,d.preset||'')
+ })
+ const syncFacePill=()=>{
+   const pill=$('#face-pill')
+   if(!pill)return
+   const sess=faceSession()
+   pill.classList.toggle('active',Boolean(sess?.student))
+   const label=pill.querySelector('span')
+   if(sess?.student){
+     label.textContent=`${sess.student.name} · 我的工单`
+     pill.title=`已刷脸核验：${sess.student.name}（${sess.student.student_no}），点击查看我的全部工单`
+   }else{
+     label.textContent='刷脸登录'
+     pill.title='刷脸识别身份，自动填表并查我的工单'
+   }
+ }
+ document.addEventListener('hall:face',syncFacePill)
+ syncFacePill()
+ if($('#face-pill'))$('#face-pill').onclick=async e=>{
+   const btn=e.currentTarget
+   if(faceSession()?.student){
+     service('进度查询','__face__')
+     return
+   }
+   btn.disabled=true
+   const label=btn.querySelector('span')
+   label.textContent='识别中…'
+   try{
+     const res=await identifyFace()
+     if(res.matched&&res.student){
+       const ms=res.face_ms?`（${res.face_ms}ms）`:''
+       notice(`已识别 ${res.student.name}（${res.student.student_no}）${ms}，办理证件/报修将自动填表，点击右上角可查我的工单。`)
+     }else{
+       notice(res.message||'未识别到已录入测试学生，请正对香橙派摄像头再试。')
+     }
+   }catch{
+     notice('香橙派人脸识别服务暂不可用，请检查摄像头服务。')
+   }finally{
+     btn.disabled=false
+     syncFacePill()
+   }
+ }
  $('#origin').onchange=e=>{
    originKey=e.target.value
    showPoint(currentPoint)

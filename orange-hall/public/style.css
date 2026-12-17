@@ -257,11 +257,12 @@ body.greet-wait header,body.greet-wait main,body.greet-wait footer{opacity:.16;f
 #caption{font-size:1.12rem;font-weight:550;line-height:1.55;max-height:3.1em;overflow:auto;margin-top:10px;color:#fff;overflow-wrap:anywhere}
 
 /* Online services */
-.services{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:14px}
-.services button{border-radius:14px;min-height:72px;flex-direction:column;font-size:.9rem;font-weight:650;gap:6px;color:#ab430f;background:#fff1e6}
+.services{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-top:14px}
+.services button{border-radius:14px;min-height:72px;flex-direction:column;font-size:.88rem;font-weight:650;gap:6px;color:#0f685a;background:#e5f7f2}
 .services svg{width:24px;height:24px}
-.services button:nth-child(2){color:#2362a9;background:#edf5ff}
-.services button:nth-child(3){color:#107460;background:#e2f8f0}
+.services button:nth-child(2){color:#ab430f;background:#fff1e6}
+.services button:nth-child(3){color:#2362a9;background:#edf5ff}
+.services button:nth-child(4){color:#107460;background:#e2f8f0}
 .services button:last-child{color:#6145ad;background:#f1edff}
 .services button:hover{box-shadow:inset 0 0 0 2px currentColor}
 body.doing main{display:flex;max-width:920px}
@@ -309,6 +310,7 @@ body.doing #map{display:none}
 }
 @media(max-width:600px){
  .casegrid{grid-template-columns:1fr;gap:0}
+ .services{grid-template-columns:repeat(3,1fr)}
  .services button{font-size:13px}
  body.doing #assistant{height:auto;min-height:75svh}
  body.doing #composer{position:sticky;bottom:0;background:white}
@@ -563,7 +565,47 @@ body.doing #map{display:none}
 #faceStatus{font-size:.84rem;color:#3d556e;flex:1;min-width:180px;line-height:1.45}
 #faceStatus.face-ok{color:#115e51;font-weight:600}
 #faceStatus.face-warn{color:#a8410c}
-.case input.autofilled{border-color:#18a98a;background:#f3fcf9}
+.case input.autofilled,.case select.autofilled{border-color:#18a98a;background:#f3fcf9}
+.face-pill{display:inline-flex;align-items:center;gap:5px;padding:0 11px;height:2.1rem;border-radius:999px;background:#edf8f4;border:1px solid #b8dfd3;color:#115e51;font-size:.82rem;font-weight:650;white-space:nowrap}
+.face-pill svg{width:15px;height:15px}
+.face-pill:hover{background:#dcf3eb}
+.face-pill.active{background:#146456;border-color:#146456;color:#fff}
+.dest.dest-face{background:#e6f7f2;color:#0f5d4f;border:1px solid #b5dfd2}
+.dest.dest-face:hover{background:#d4f0e8}
+.flowself-wrap{margin-top:.85em}
+.flowself{display:inline-flex;align-items:center;gap:6px;background:#146456;color:#fff;font-size:.9rem;font-weight:650;border-radius:11px;padding:0 14px;min-height:42px}
+.flowself:hover{background:#0e4f43;color:#fff}
+.flowself svg{width:1.05rem;height:1.05rem}
+.reason-chips{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:10px}
+.reason-chips span{font-size:.82rem;color:var(--muted);font-weight:600}
+.case .reason-chip{min-height:34px;padding:4px 10px;border-radius:999px;background:#f1f5fa;border:1px solid #d5e0ec;color:#334963;font-size:.82rem;font-weight:500}
+.case .reason-chip:hover{background:#e4f4ef;border-color:#9bd2c2;color:#115e51}
+.face-lookup-box{background:#eef8f5;border:1px solid #bfe3d7;border-radius:16px;padding:14px 16px;margin-bottom:16px}
+.face-lookup-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.face-lookup-head b{font-size:1rem;color:#0e574a}
+.face-lookup-head p{margin:4px 0 0;font-size:.85rem;color:#3d586c;line-height:1.45}
+.face-lookup-ops{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.case .face-sub{background:#fff;border:1px solid #b5d9ce;color:#115e51;border-radius:11px;padding:0 12px;min-height:42px;font-size:.84rem}
+#faceLookupStatus{margin-top:10px;font-size:.86rem}
+#faceLookupStatus:empty{margin-top:0}
+.mytickets{display:flex;flex-direction:column;gap:10px;margin-top:10px}
+.mytickets:empty{margin-top:0}
+.mytickets-empty{margin:4px 0 0;font-size:.86rem;color:#4a5e75}
+.mytickets-quick{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.case .mytickets-quick button{background:#fff;border:1px solid #b9ddd2;color:#0f5d4f;border-radius:10px;padding:0 12px;min-height:38px;font-size:.84rem}
+.mycard{background:#fff;border:1px solid #d3e5df;border-radius:13px;padding:12px 14px}
+.mycard-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.mycard-head strong{font-size:.96rem;color:#1e2e44}
+.state-chip{font-size:.78rem;font-weight:700;padding:2px 9px;border-radius:999px}
+.state-live{background:#fff1e4;color:#b4410a}
+.state-done{background:#e2f6ef;color:#0e6253}
+.state-off{background:#eef2f7;color:#5b6b7d}
+.mycard-fields{margin:6px 0 0;font-size:.85rem;color:#41566f;line-height:1.55}
+.mycard-hist{margin:8px 0 0;padding-left:1.25em;font-size:.82rem;color:#51647a}
+.mycard-hist li{margin-top:3px;line-height:1.45}
+.mycard-ops{margin-top:8px;display:flex;justify-content:flex-end}
+.case .face-cancel{background:#fff5f3;border:1px solid #f0c2ba;color:#b33a27;border-radius:9px;padding:0 12px;min-height:36px;font-size:.82rem}
+.code-lookup-box{padding-top:12px;border-top:1px dashed var(--edge)}
 @media(max-width:800px){
- .pres-pill{height:30px;padding:0 8px;font-size:12px}
+ .pres-pill,.face-pill{height:30px;padding:0 8px;font-size:12px}
 }

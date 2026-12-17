@@ -1,6 +1,7 @@
 """Orange Hall local server for a trusted classroom network. Python 3.10+."""
 import argparse
 from collections import OrderedDict
+from contextlib import closing
 import re
 import secrets
 from functools import lru_cache
@@ -265,6 +266,77 @@ def presence_state():
 VISION_URL = os.environ.get("ORANGE_HALL_VISION_URL", "http://127.0.0.1:8089").rstrip("/")
 _vision_status_lock = Lock()
 _vision_status_cache = {"at": -1e9, "ok": False, "backend": ""}
+_face_sessions_lock = Lock()
+_face_sessions = {}
+FACE_SESSION_TTL = 300.0
+
+
+def issue_face_session(student):
+    """Issue a short-lived in-memory kiosk token after live NPU/SFace verification."""
+    tok = secrets.token_hex(12)
+    now = time.monotonic()
+    with _face_sessions_lock:
+        expired = [k for k, (_, exp) in _face_sessions.items() if exp <= now]
+        for k in expired:
+            _face_sessions.pop(k, None)
+        while len(_face_sessions) >= 64:
+            _face_sessions.pop(next(iter(_face_sessions)), None)
+        _face_sessions[tok] = (dict(student), now + FACE_SESSION_TTL)
+    return tok
+
+
+def resolve_face_session(token):
+    """Return the verified student dict for an active face session token, or None."""
+    if not isinstance(token, str) or not token:
+        return None
+    now = time.monotonic()
+    with _face_sessions_lock:
+        entry = _face_sessions.get(token)
+        if not entry:
+            return None
+        stu, exp = entry
+        if exp <= now:
+            _face_sessions.pop(token, None)
+            return None
+        _face_sessions[token] = (stu, now + FACE_SESSION_TTL)
+        return dict(stu)
+
+
+def clear_face_session(token):
+    if isinstance(token, str) and token:
+        with _face_sessions_lock:
+            _face_sessions.pop(token, None)
+
+
+def identify_live_student():
+    """Run live Orange Pi camera face recognition against enrolled students."""
+    students = admin.student_list(include_embedding=True)
+    if not students:
+        return {"matched": False, "found": False,
+                "message": "测试学生人脸库为空，请先在运营看板录入测试人脸。"}
+    try:
+        status, res = vision_request("/face/embed", {}, timeout=10.0)
+    except Exception:
+        return {"matched": False, "found": False,
+                "message": "香橙派视觉服务未就绪，请检查 presence 服务与摄像头。"}
+    if status != 200 or not res.get("found"):
+        return {"matched": False, "found": False,
+                "message": res.get("error") or "未检测到清晰正脸，请面向香橙派摄像头再试。"}
+    stu, sim = face_rec.best_match(res.get("embedding") or [], students)
+    if stu is None:
+        return {
+            "matched": False, "found": True, "similarity": sim,
+            "backend": res.get("backend", ""), "npu_ms": res.get("npu_ms", 0),
+            "face_ms": res.get("face_ms", 0),
+            "message": f"未匹配到已录入测试学生（最高相似度 {int(round(sim * 100))}%），请调整正脸光线或在后台录入。",
+        }
+    public_stu = {k: stu[k] for k in ("student_no", "name", "dorm", "college", "phone")}
+    return {
+        "matched": True, "found": True, "similarity": sim,
+        "student": public_stu, "face_token": issue_face_session(public_stu),
+        "backend": res.get("backend", ""), "npu_ms": res.get("npu_ms", 0),
+        "face_ms": res.get("face_ms", 0),
+    }
 
 
 def vision_request(path, payload=None, timeout=8.0):
@@ -1257,34 +1329,50 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"ok": True})
         if path == "/face/identify":
             try:
-                students = admin.student_list(include_embedding=True)
+                return self.send_json(identify_live_student())
             except Exception:
                 return self.reply(503)
-            if not students:
-                return self.send_json({"matched": False, "found": False,
-                                       "message": "测试学生人脸库为空，请先在运营看板录入测试人脸。"})
+        if path == "/face/logout":
+            payload = self.read_json(1024) or {}
+            clear_face_session(payload.get("face_token"))
+            return self.send_json({"ok": True})
+        if path == "/face/tickets":
+            payload = self.read_json(1024)
+            if payload is None:
+                return self.reply(400)
+            tok = payload.get("face_token")
+            stu = None if payload.get("fresh") is True else resolve_face_session(tok)
+            if stu is not None:
+                info = {"matched": True, "found": True, "student": stu, "face_token": tok}
+            else:
+                try:
+                    info = identify_live_student()
+                except Exception:
+                    return self.reply(503)
+                if not info.get("matched"):
+                    return self.send_json({**info, "items": []})
+                stu = info["student"]
             try:
-                status, res = vision_request("/face/embed", {}, timeout=10.0)
+                with closing(admin._connect()) as db:
+                    items = tickets.list_by_student(db, stu["student_no"])
             except Exception:
-                return self.send_json({"matched": False, "found": False,
-                                       "message": "香橙派视觉服务未就绪，请检查 presence 服务与摄像头。"})
-            if status != 200 or not res.get("found"):
-                return self.send_json({"matched": False, "found": False,
-                                       "message": res.get("error") or "未检测到清晰正脸，请面向香橙派摄像头再试。"})
-            stu, sim = face_rec.best_match(res.get("embedding") or [], students)
+                return self.reply(503)
+            return self.send_json({**info, "items": items})
+        if path == "/face/tickets/cancel":
+            payload = self.read_json(1024)
+            if payload is None:
+                return self.reply(400)
+            stu = resolve_face_session(payload.get("face_token"))
             if stu is None:
-                return self.send_json({
-                    "matched": False, "found": True, "similarity": sim,
-                    "backend": res.get("backend", ""), "npu_ms": res.get("npu_ms", 0),
-                    "face_ms": res.get("face_ms", 0),
-                    "message": f"未匹配到已录入测试学生（最高相似度 {int(round(sim * 100))}%），请调整正脸光线或在后台录入。"
-                })
-            public_stu = {k: stu[k] for k in ("student_no", "name", "dorm", "college", "phone")}
-            return self.send_json({
-                "matched": True, "found": True, "similarity": sim,
-                "student": public_stu, "backend": res.get("backend", ""),
-                "npu_ms": res.get("npu_ms", 0), "face_ms": res.get("face_ms", 0),
-            })
+                return self.reply(403, data="刷脸核验已过期，请重新刷脸".encode())
+            try:
+                with closing(admin._connect()) as db, db:
+                    updated = tickets.cancel_by_student(db, payload.get("id"), stu["student_no"])
+                return self.send_json({"ok": True, "item": updated})
+            except ValueError as err:
+                return self.reply(400, data=str(err).encode())
+            except Exception:
+                return self.reply(503)
         if path == "/admin/api/students":
             if not self.authorized():
                 return self.reply(403)
@@ -1320,7 +1408,7 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 return self.reply(400)
         if path.startswith(("/tickets/", "/admin/api/tickets/")):
-            return tickets.handle(self, path, kb.catalog())
+            return tickets.handle(self, path, kb.catalog(), resolve_face_session=resolve_face_session)
         if path in ("/board-mic/start","/board-mic/stop","/board-mic/cancel"):
             return board_mic.handle(self, engines, asr_lock)
         if path == "/search":

@@ -15,10 +15,12 @@ import kb
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tickets (
  id INTEGER PRIMARY KEY, digest TEXT UNIQUE NOT NULL, kind TEXT NOT NULL,
- fields TEXT NOT NULL, slot TEXT, state TEXT NOT NULL, history TEXT NOT NULL
+ fields TEXT NOT NULL, slot TEXT, state TEXT NOT NULL, history TEXT NOT NULL,
+ student_no TEXT NOT NULL DEFAULT ''
 );
 CREATE UNIQUE INDEX IF NOT EXISTS reserved_slot ON tickets(slot)
  WHERE state NOT IN ('已取消','已驳回');
+CREATE INDEX IF NOT EXISTS tickets_student_no ON tickets(student_no);
 
 CREATE TABLE IF NOT EXISTS interactions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -103,6 +105,10 @@ def init():
         try:
             connection.executescript(SCHEMA)
             connection.executescript(FLOW_SCHEMA)
+            cols = {row[1] for row in connection.execute("PRAGMA table_info(tickets)")}
+            if "student_no" not in cols:
+                connection.execute("ALTER TABLE tickets ADD COLUMN student_no TEXT NOT NULL DEFAULT ''")
+            connection.execute("CREATE INDEX IF NOT EXISTS tickets_student_no ON tickets(student_no)")
             connection.commit()
         finally:
             connection.close()

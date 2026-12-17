@@ -286,7 +286,7 @@ class Desk(unittest.TestCase):
             self.assertEqual(len(items), 1)
             self.assertNotIn("embedding", items[0])
 
-        # 3. Live /face/identify matches enrolled student & returns dorm for form auto-fill
+        # 3. Live /face/identify matches enrolled student & returns face_token for form auto-fill
         with patch.object(server, "vision_request", return_value=enroll_resp):
             req = Request(self.url + "/face/identify", b"{}", {"Content-Type": "application/json"})
             with urlopen(req, timeout=5) as res:
@@ -295,6 +295,98 @@ class Desk(unittest.TestCase):
             self.assertEqual(ident["student"]["name"], "测试同学A")
             self.assertEqual(ident["student"]["dorm"], "智园3号楼502室")
             self.assertGreaterEqual(ident["similarity"], 0.99)
+            face_tok = ident["face_token"]
+            self.assertTrue(face_tok)
+
+        # 3b. Self-service 证件申办 ticket (校园卡补办 & 学生证补办) bound to face_token + face ticket lookup/cancel
+        with patch.dict(os.environ, ADMIN_TOKEN="test"):
+            card_req = Request(
+                self.url + "/tickets/create",
+                json.dumps({
+                    "kind": "证件申办",
+                    "code": "A" * 20,
+                    "face_token": face_tok,
+                    "fields": {
+                        "办理业务": "校园卡补办",
+                        "学号": "20230001",
+                        "姓名": "测试同学A",
+                        "所属学院": "计算机与人工智能学院",
+                        "办理原因": "校园卡不慎遗失，申请补办",
+                    },
+                }).encode(),
+                {"Content-Type": "application/json"},
+            )
+            with urlopen(card_req, timeout=5) as res:
+                card_ticket = json.load(res)
+            self.assertEqual(card_ticket["kind"], "证件申办")
+            self.assertEqual(card_ticket["state"], "待受理")
+            self.assertIn("20230001", card_ticket["fields"]["刷脸核验"])
+
+            # Staff transitions 证件申办: 待受理 -> 制证中 -> 可领取
+            for prev_state, next_state, note in (
+                ("待受理", "制证中", "已核验身份，开始制卡"),
+                ("制证中", "可领取", "新卡已制好，请到立德楼1楼领取"),
+            ):
+                upd_req = Request(
+                    self.url + "/admin/api/tickets/update",
+                    json.dumps({
+                        "id": card_ticket["id"], "previous": prev_state,
+                        "state": next_state, "处理意见": note,
+                    }).encode(),
+                    {"Content-Type": "application/json", "X-Admin-Token": "test"},
+                )
+                with urlopen(upd_req, timeout=5) as res:
+                    self.assertEqual(json.load(res)["state"], next_state)
+
+            # Submit second ticket (学生证补办) and verify /face/tickets returns both + cancel works
+            id_req = Request(
+                self.url + "/tickets/create",
+                json.dumps({
+                    "kind": "证件申办",
+                    "code": "B" * 20,
+                    "face_token": face_tok,
+                    "fields": {
+                        "办理业务": "学生证补办",
+                        "学号": "20230001",
+                        "姓名": "测试同学A",
+                        "所属学院": "计算机与人工智能学院",
+                        "办理原因": "学生证遗失申请补办",
+                    },
+                }).encode(),
+                {"Content-Type": "application/json"},
+            )
+            with urlopen(id_req, timeout=5) as res:
+                id_ticket = json.load(res)
+
+            mine_req = Request(
+                self.url + "/face/tickets",
+                json.dumps({"face_token": face_tok}).encode(),
+                {"Content-Type": "application/json"},
+            )
+            with urlopen(mine_req, timeout=5) as res:
+                mine = json.load(res)
+            self.assertTrue(mine["matched"])
+            self.assertEqual(len(mine["items"]), 2)
+            self.assertEqual(mine["items"][0]["fields"]["办理业务"], "学生证补办")
+            self.assertEqual(mine["items"][1]["state"], "可领取")
+
+            cancel_req = Request(
+                self.url + "/face/tickets/cancel",
+                json.dumps({"face_token": face_tok, "id": id_ticket["id"]}).encode(),
+                {"Content-Type": "application/json"},
+            )
+            with urlopen(cancel_req, timeout=5) as res:
+                self.assertEqual(json.load(res)["item"]["state"], "已取消")
+
+            # Logout invalidates face_token
+            logout_req = Request(
+                self.url + "/face/logout",
+                json.dumps({"face_token": face_tok}).encode(),
+                {"Content-Type": "application/json"},
+            )
+            with urlopen(logout_req, timeout=5) as res:
+                self.assertTrue(json.load(res)["ok"])
+            self.assertIsNone(server.resolve_face_session(face_tok))
 
         # Unmatched orthogonal face returns matched=False cleanly
         miss_resp = (200, {"found": True, "embedding": vec_b, "backend": "npu+sface-onnx", "npu_ms": 43.0, "face_ms": 17.0})

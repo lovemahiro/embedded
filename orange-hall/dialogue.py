@@ -4,6 +4,11 @@ import re
 
 # The same approved prompts drive the visible dialogue and the speech cache.
 QUESTIONS = {
+    "办理业务": "请问要办理哪项证件业务？例如校园卡补办、校园卡挂失、学生证补办或开具在读证明。",
+    "学号": "请点击「刷脸自动填表」自动识别学号，或手动输入学号。",
+    "姓名": "请点击「刷脸自动填表」自动填写姓名，或手动输入姓名。",
+    "所属学院": "请点击「刷脸自动填表」自动填写学院，或手动输入所属学院。",
+    "办理原因": "请简单说明办理原因，例如校园卡不慎遗失需要补办。",
     "宿舍位置": "请问是哪栋宿舍楼、哪个房间？",
     "楼栋": "房间号记下了，请问是几号楼？",
     "房间": "请问房间号是多少？",
@@ -27,6 +32,7 @@ PROMPTS = {key: {"text": text, "voice": "form-" + str(i)}
 # Addresses and appointment times require deterministic parsing. No model-selected
 # counter, time, reference, claim, state change or receipt is ever accepted.
 ALLOWED = {
+    "证件申办": ("办理原因",),
     "宿舍报修": ("故障类型", "故障描述"),
     "失物招领": ("物品", "地点", "特征说明"),
     "窗口预约": ("办理事项",),

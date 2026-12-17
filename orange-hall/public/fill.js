@@ -6,6 +6,7 @@ export function intent(text){
  if(/查.{0,6}(进度|工单|申请|预约)/.test(text))return '进度查询'
  if(/报修|宿舍.*(坏了|漏水|不制冷|断电|维修|修一下)|空调.*(坏了|不制冷)|帮我修/.test(text))return '宿舍报修'
  if(/预约|约个窗口/.test(text))return '窗口预约'
+ if(/^(?:我要|我想|帮我|给我|申请|登记|办理|在线|自助).{0,6}(?:补办|补|挂失|办|办理|改|变更|开|开具).{0,6}(?:校园卡|一卡通|饭卡|学生证|乘车区间|在读证明)|(?:补办|挂失)(?:校园卡|一卡通|饭卡|学生证)|学生证补办|校园卡补办|校园卡挂失|在读证明开具|办理(?:校园卡|学生证)/.test(text))return '证件申办'
  if(/捡到|拾到|寻物|失物招领|弄丢|(?:手机|耳机|钱包|雨伞|钥匙|书包)丢了|丢了.+(包|伞|钥匙|耳机|手机|卡)|寻找失物/.test(text))return '失物招领'
 }
 
@@ -69,12 +70,26 @@ export function extract(kind,text,options,previous,memo={}){
  const q=reply.replace(/[\s，。！、,.!?？]/g,'').replace(/[零〇一二两三四五六七八九幺十\d]+(?=号?[栋楼幢]|室|式|市|事|点|时|月|号|日|$)/g,number)
  const fields={}
  if(!q||/^(不知道|不清楚|不确定|随便|确认|确认提交|提交|取消|不对|不要了|好的?|是的?|嗯|谢谢)$|怎么|如何|为什么|什么时间|哪些|几点|可以吗/.test(q))return {fields,skip:true}
- const named=clean.match(/(故障描述|办理事项|物品|地点|特征说明)(?:改成|改为|换成|改到)/)?.[1]
+ const named=clean.match(/(故障描述|办理事项|办理原因|物品|地点|特征说明|学号|姓名|所属学院)(?:改成|改为|换成|改到)/)?.[1]
  if(named&&options.fields[kind].includes(named))return {fields:{[named]:reply}}
  const missing=options.fields[kind].filter(k=>!previous[k])
  const focus=missing[0]
  const free=[]
- if(kind==='宿舍报修'){
+ if(kind==='证件申办'){
+  if(/校园卡挂失|挂失.*(?:校园卡|一卡通|饭卡)|(?:校园卡|一卡通|饭卡).*挂失/.test(q))fields.办理业务='校园卡挂失'
+  else if(/乘车区间|优惠卡|改区间/.test(q))fields.办理业务='学生证乘车区间变更'
+  else if(/学生证/.test(q))fields.办理业务='学生证补办'
+  else if(/在读证明|在校证明|学籍证明/.test(q))fields.办理业务='在读证明开具'
+  else if(/校园卡|一卡通|饭卡|补卡/.test(q))fields.办理业务='校园卡补办'
+  const sno=reply.match(/\b(\d{8,14})\b/)
+  if(sno)fields.学号=sno[1]
+  if(/丢|遗失|损|坏|消磁|断|变更|出国|实习|签证|比赛|奖学金|证明|换|补|挂失/.test(q)&&!/^(?:我要|我想|帮我)?(?:办理|补办|挂失)?(?:校园卡|学生证|在读证明)(?:补办|挂失|开具)?$/.test(q)){
+   fields.办理原因=reply
+  }else if(focus==='办理原因'&&q.length>=2){
+   fields.办理原因=reply
+  }
+  if(!fields.办理业务&&!fields.学号&&!fields.办理原因)free.push('办理原因')
+ }else if(kind==='宿舍报修'){
   address(q,previous.宿舍位置,memo,fields)
   if(/^(?:房间号?是?)?\d+[式室号市事楼栋幢]*$/.test(q))return {fields,skip:true}
   const type=Object.entries({空调:/空调|制冷|制热/,家具:/床|桌|椅|柜|衣橱|书架|抽屉/,网络:/宽带|网络|断网|路由器/,水电:/水|灯|电|插座|马桶|花洒|龙头/,门窗:/门|窗|锁/}).find(([,re])=>re.test(q))

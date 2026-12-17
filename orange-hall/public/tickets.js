@@ -3,18 +3,54 @@ import {finishVoice} from './voice.js'
 import {attachDialogue} from './dialogue.js'
 import {qrSvg} from './qr.js'
 
-const kinds=['宿舍报修','失物招领','窗口预约','进度查询']
-const examples=['3号楼502的空调不制冷','在图书馆捡到一把蓝色雨伞','预约明天上午十点补办校园卡']
+const kinds=['证件申办','宿舍报修','失物招领','窗口预约','进度查询']
+const examples=['我要补办校园卡，卡片不慎遗失','3号楼502的空调不制冷','在图书馆捡到一把蓝色雨伞','预约明天上午十点补办校园卡']
+const reasonChips=['卡片/证件不慎遗失，申请补办','卡片损坏或消磁，申请换新','紧急挂失，防止他人盗刷','实习/升学/奖学金需要开具证明']
 const escape=x=>String(x).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
 // Keep the API's stored field values compatible with previous appointments.
 const title=k=>k==='窗口预约'?'服务预约':k==='办理窗口'?'预约服务':k
 const display=value=>String(value).replace(/^[ABC]\d{2}\s+/,'')
 export const shortcuts='<div class="services">'+kinds.map((k,i)=>
- `<button data-service="${k}">${icon(['wrench','search','clock','doc'][i])}${title(k)}</button>`).join('')+'</div>'
+ `<button data-service="${k}">${icon(['card','wrench','search','clock','doc'][i])}${title(k)}</button>`).join('')+'</div>'
+
+let currentFace=null
+export function faceSession(){return currentFace}
+function setFaceSession(next){
+ currentFace=next||null
+ document.dispatchEvent(new CustomEvent('hall:face',{detail:currentFace}))
+}
+export function clearFaceSession(){
+ const tok=currentFace?.face_token
+ setFaceSession(null)
+ if(tok){
+  try{
+   fetch('/face/logout',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({face_token:tok}),keepalive:true}).catch(()=>{})
+  }catch{}
+ }
+}
+export async function identifyFace(){
+ const r=await fetch('/face/identify',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
+ const res=await r.json()
+ if(res.matched&&res.student){
+  setFaceSession({
+   student:res.student,
+   face_token:res.face_token||'',
+   similarity:res.similarity||0,
+   face_ms:res.face_ms||0,
+  })
+ }
+ return res
+}
 
 async function api(op,data={}){
  const r=await fetch('/tickets/'+op,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
  if(!r.ok)throw Error(await r.text()||'服务暂不可用')
+ return r.json()
+}
+async function faceApi(op,data={}){
+ const r=await fetch('/face/'+op,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
+ if(!r.ok)throw Error(await r.text()||'人脸服务暂不可用')
  return r.json()
 }
 const receipt=()=>Array.from(crypto.getRandomValues(new Uint8Array(10)),n=>n.toString(16).padStart(2,'0')).join('').toUpperCase()
@@ -42,9 +78,10 @@ export async function openTicket(root,kind,first,notice,hideComposer){
   const qrPayload=base?base+'/?lookup='+code:code
   let qrMarkup=''
   try{qrMarkup=qrSvg(qrPayload,'工单查询码二维码')}catch{}
+  const hasFace=Boolean(item.fields?.刷脸核验)
   root.innerHTML=`<div class="casehead"><h2>${title(item.kind)} · #${item.id}</h2><button data-action="finish">结束办理</button></div>
-  <div class="receipt"><div class="receipt-wrap"><div class="receipt-main"><b>${item.state}</b><p>仅在本系统有效。请保存查询码，凭码查看详情。离开前请点结束办理。</p><strong>${code.match(/.{4}/g).join(' ')}</strong>
-  <div class="receipt-ops"><button type="button" id="copyCode">复制查询码</button>${qrMarkup?'<button type="button" id="bigQr">'+icon('qr')+'放大二维码</button>':''}</div></div>
+  <div class="receipt"><div class="receipt-wrap"><div class="receipt-main"><b>${item.state}</b><p>${hasFace?'已关联您的刷脸身份，下次直接刷脸即可查看进度，也可保存下方查询码。':'仅在本系统有效。请保存查询码，凭码查看详情。离开前请点结束办理。'}</p><strong>${code.match(/.{4}/g).join(' ')}</strong>
+  <div class="receipt-ops"><button type="button" id="copyCode">复制查询码</button>${qrMarkup?'<button type="button" id="bigQr">'+icon('qr')+'放大二维码</button>':''}${hasFace?'<button type="button" id="myTicketsBtn">'+icon('face')+'查看我的全部工单</button>':''}</div></div>
   ${qrMarkup?`<button type="button" class="receipt-qr" id="qrThumb" aria-label="放大查询码二维码" title="点击放大二维码">${qrMarkup}</button>`:''}</div></div>
   <p class="caseinfo">${Object.entries(item.fields).map(([k,v])=>escape(title(k))+' · '+escape(k==='办理窗口'?display(v):v)).join('<br>')}</p>
   <ol>${item.history.map(([t,s,n])=>`<li><b>${s}</b>　${t}<p>${escape(n)}</p></li>`).join('')}</ol>
@@ -54,6 +91,7 @@ export async function openTicket(root,kind,first,notice,hideComposer){
    try{await navigator.clipboard.writeText(code);notice('查询码已复制。')}
    catch{notice('当前浏览器不支持自动复制，请手动记录或扫码保存。')}
   }
+  if($('#myTicketsBtn'))$('#myTicketsBtn').onclick=()=>openTicket(root,'进度查询','__face__',notice,hideComposer)
   const openQr=()=>document.dispatchEvent(new CustomEvent('hall:qr',{detail:{
    title:'扫码保存回执查询码',
    subtitle:`${title(item.kind)} · #${item.id}（${item.state}）`,
@@ -71,14 +109,89 @@ export async function openTicket(root,kind,first,notice,hideComposer){
    if(confirm('确认取消这笔申请？'))run(e.target,async()=>result(await api('cancel',{code}),code))
   }
  }
- if(kind===kinds[3]){
-  work.innerHTML=`<p>输入提交时保存的查询码，查看处理意见或取消申请。</p><label>查询码<input id="receipt" autocomplete="off" maxlength="28" placeholder="20 位字母和数字"></label>${button('查询进度','lookup')}`
+ if(kind===kinds[4]){
+  work.innerHTML=`<div class="face-lookup-box">
+   <div class="face-lookup-head">
+    <div><b>刷脸查我的工单</b><p>无需记忆 20 位查询码，通过香橙派摄像头识别身份后自动列出您名下的全部申办与报修进度。</p></div>
+    <div class="face-lookup-ops"><button type="button" id="faceLookup" class="face-btn">${icon('face')}<span>${currentFace?'刷新我的工单':'刷脸查询'}</span></button>${currentFace?'<button type="button" id="faceRescan" class="face-sub">重新刷脸</button>':''}</div>
+   </div>
+   <div id="faceLookupStatus" role="status"></div>
+   <div id="myTicketList" class="mytickets"></div>
+  </div>
+  <div class="code-lookup-box"><p>或输入提交时保存的 20 位查询码查看单笔详情：</p>
+  <label>查询码<input id="receipt" autocomplete="off" maxlength="28" placeholder="20 位字母和数字"></label>${button('查询进度','lookup')}</div>`
+  const renderMine=data=>{
+   const list=$('#myTicketList'),status=$('#faceLookupStatus')
+   const stu=data.student
+   const pct=data.similarity?` · 相似度 ${Math.round(data.similarity*100)}%`:''
+   const ms=data.face_ms?` · ${data.face_ms}ms`:''
+   status.className='face-ok'
+   status.textContent=`已核验：${stu.name}（${stu.student_no}${stu.college?' · '+stu.college:''}${pct}${ms}），共 ${data.items.length} 笔工单`
+   if(!data.items.length){
+    list.innerHTML='<p class="mytickets-empty">您名下暂无刷脸关联的工单。现在可以直接办理校园卡/学生证申办或宿舍报修。</p><div class="mytickets-quick"><button type="button" data-service="证件申办">去办理校园卡/学生证</button><button type="button" data-service="宿舍报修">去提交宿舍报修</button></div>'
+    return
+   }
+   list.innerHTML=data.items.map(item=>`<article class="mycard" data-tid="${item.id}">
+    <div class="mycard-head"><strong>#${item.id} · ${escape(title(item.kind))}</strong><span class="state-chip state-${item.state==='已取消'||item.state==='已驳回'?'off':item.state==='可领取'||item.state==='已修复'||item.state==='已归还'||item.state==='已办结'?'done':'live'}">${escape(item.state)}</span></div>
+    <p class="mycard-fields">${Object.entries(item.fields).filter(([k])=>k!=='刷脸核验').map(([k,v])=>`${escape(title(k))}：${escape(k==='办理窗口'?display(v):v)}`).join('　|　')}</p>
+    <ol class="mycard-hist">${item.history.map(([t,s,n])=>`<li><b>${escape(s)}</b> ${escape(t)} — ${escape(n)}</li>`).join('')}</ol>
+    ${item.cancel?`<div class="mycard-ops"><button type="button" class="face-cancel" data-face-cancel="${item.id}">取消该申请</button></div>`:''}
+   </article>`).join('')
+  }
+  const queryByFace=async(fresh=false)=>{
+   const btn=$('#faceLookup'),status=$('#faceLookupStatus')
+   btn.disabled=true
+   if($('#faceRescan'))$('#faceRescan').disabled=true
+   status.className=''
+   status.textContent=fresh||!currentFace?'请正对香橙派摄像头，正在识别并查询您的工单…':'正在刷新您的工单进度…'
+   try{
+    const body=fresh?{fresh:true}:(currentFace?.face_token?{face_token:currentFace.face_token}:{})
+    const data=await faceApi('tickets',body)
+    if(!root.isConnected)return
+    if(!data.matched){
+     status.className='face-warn'
+     status.textContent=data.message||'未识别到已录入测试学生'
+     $('#myTicketList').innerHTML=''
+     return
+    }
+    setFaceSession({
+     student:data.student,
+     face_token:data.face_token||currentFace?.face_token||'',
+     similarity:data.similarity||currentFace?.similarity||0,
+     face_ms:data.face_ms||currentFace?.face_ms||0,
+    })
+    renderMine(data)
+   }catch(err){
+    if(root.isConnected){status.className='face-warn';status.textContent=err.message||'刷脸查询失败，请重试'}
+   }finally{
+    if(btn.isConnected)btn.disabled=false
+    if($('#faceRescan'))$('#faceRescan').disabled=false
+   }
+  }
+  $('#faceLookup').onclick=()=>queryByFace(false)
+  if($('#faceRescan'))$('#faceRescan').onclick=()=>queryByFace(true)
+  $('#myTicketList').addEventListener('click',async e=>{
+   const b=e.target.closest('[data-face-cancel]')
+   if(!b||!currentFace?.face_token)return
+   const id=Number(b.dataset.faceCancel)
+   if(!confirm(`确认取消 #${id} 申请？`))return
+   b.disabled=true
+   try{
+    await faceApi('tickets/cancel',{face_token:currentFace.face_token,id})
+    await queryByFace(false)
+   }catch(err){
+    error(err)
+    if(b.isConnected)b.disabled=false
+   }
+  })
   $('#lookup').onclick=e=>run(e.target,async()=>{
    const code=$('#receipt').value.replace(/\s/g,'').toUpperCase()
    result(await api('lookup',{code}),code)
   })
   $('#receipt').onkeydown=e=>{if(e.key==='Enter')$('#lookup').click()}
-  if(first&&/^[A-F0-9]{20}$/i.test(first.replace(/\s/g,''))){
+  if(first==='__face__'||(currentFace?.face_token&&!first)){
+   queryByFace(false)
+  }else if(first&&/^[A-F0-9]{20}$/i.test(first.replace(/\s/g,''))){
    $('#receipt').value=first.replace(/\s/g,'').toUpperCase()
    $('#lookup').click()
   }
@@ -89,7 +202,7 @@ export async function openTicket(root,kind,first,notice,hideComposer){
  if(!root.isConnected)return
  const code=receipt()
  const keys=opts.fields[kind]
- const lost=kind===kinds[1],book=kind===kinds[2]
+ const cert=kind==='证件申办',lost=kind==='失物招领',book=kind==='窗口预约'
  const choices={...opts.choices,办理窗口:opts.windows,预约时间:[]}
  choices.登记类型=['寻物','招领']
  work.innerHTML=`<div class="speechTip">
@@ -97,14 +210,15 @@ export async function openTicket(root,kind,first,notice,hideComposer){
  <button id="readPrompt">${icon('sound')}<span>朗读</span></button></div>
  <p id="next" role="status"></p><p id="heard">试着说「${examples[kinds.indexOf(kind)]}」</p>
  <details id="conversation" hidden><summary>本次对话</summary><ol id="turns"></ol></details></div>
- <div class="facebar"><button type="button" id="faceFill" class="face-btn">${icon('face')}<span>刷脸自动填表</span></button><span id="faceStatus" role="status"></span></div>
+ <div class="facebar"><button type="button" id="faceFill" class="face-btn">${icon('face')}<span>${currentFace?'重新刷脸核验':'刷脸自动填表'}</span></button><span id="faceStatus" role="status">${cert?'对准香橙派摄像头，一键自动填入数据库中的学号、姓名与学院。':'对准香橙派摄像头，自动填入学生信息并绑定工单进度查询。'}</span></div>
  ${lost?'<details id="lostList"><summary>查看招领公告，申请认领</summary><input id="keyword" placeholder="搜索物品或地点" autocomplete="off"><div id="found"></div></details>':''}
- <div class="casegrid">${keys.map(k=>`<label>${title(k)}${choices[k]?`<select name="${k}">${selectOptions(choices[k])}</select>`:`<input name="${k}" autocomplete="off" maxlength="${['物品','地点','宿舍位置'].includes(k)?32:120}">`}</label>`).join('')}</div>
- <p class="caution">仅在本系统内登记，不会提交给学校。请勿填写真实个人信息。${lost?'招领受理后公开物品和地点，特征仅供核验。':book?'仅开放未来七天工作日整点，每项服务每时段一人。':''}</p>
+ <div class="casegrid">${keys.map(k=>`<label>${title(k)}${choices[k]?`<select name="${k}">${selectOptions(choices[k])}</select>`:`<input name="${k}" autocomplete="off" maxlength="${['物品','地点','宿舍位置','学号'].includes(k)?32:k==='姓名'?40:k==='所属学院'?60:120}">`}</label>`).join('')}</div>
+ ${cert?`<div class="reason-chips"><span>快捷原因：</span>${reasonChips.map(r=>`<button type="button" class="reason-chip" data-reason="${escape(r)}">${escape(r)}</button>`).join('')}</div>`:''}
+ <p class="caution">仅在本系统内登记，不会提交给学校。请勿填写真实个人信息。${cert?'刷脸核验提交后，可直接在前台「进度查询」刷脸查看制证与领取进度。':lost?'招领受理后公开物品和地点，特征仅供核验。':book?'仅开放未来七天工作日整点，每项服务每时段一人。':''}</p>
  <div class="casebar">${button('确认提交','create')}</div>`
  const field=k=>$('[name="'+k+'"]')
  const values=()=>Object.fromEntries(keys.map(k=>[k,field(k).value.trim()]))
- let ref,faceTag=''
+ let ref,faceTag='',activeFaceToken=''
  function slots(){
   const time=field('预约时间'),old=time.value
   time.innerHTML=selectOptions(opts.slots.filter(s=>!opts.busy.includes(field('办理窗口').value.split(' ')[0]+'|'+s)))
@@ -112,36 +226,65 @@ export async function openTicket(root,kind,first,notice,hideComposer){
  }
  if(book){slots();field('办理窗口').onchange=slots}
  const dialogue=attachDialogue({root,kind,options:opts,field,values,slots,notice})
+
+ function applyStudent(stu,similarity=0,faceMs=0,faceTok=''){
+  const status=$('#faceStatus')
+  const pct=similarity?` · 相似度 ${Math.round(similarity*100)}%`:''
+  const timing=faceMs?` · ${faceMs}ms`:''
+  faceTag=`${stu.name}（${stu.student_no}${stu.college?' · '+stu.college:''}）`
+  activeFaceToken=faceTok||''
+  let filledNote='已绑定申请人身份核验与工单追踪'
+  const mark=(k,val)=>{
+   const el=field(k)
+   if(!el||!val)return false
+   el.value=val
+   el.classList.add('autofilled')
+   return true
+  }
+  if(cert){
+   const filled=[]
+   if(mark('学号',stu.student_no))filled.push('学号')
+   if(mark('姓名',stu.name))filled.push('姓名')
+   if(mark('所属学院',stu.college||'未登记学院'))filled.push('学院')
+   filledNote=`已自动填入${filled.join('、')}`
+  }else if(kind==='宿舍报修'&&stu.dorm){
+   mark('宿舍位置',stu.dorm)
+   filledNote=`已自动填入宿舍「${stu.dorm}」`
+  }else if(kind==='失物招领'&&stu.dorm&&!field('地点').value.trim()){
+   mark('地点',stu.dorm)
+   filledNote=`已预填地点「${stu.dorm}」（可修改）`
+  }
+  status.className='face-ok'
+  status.textContent=`已识别：${stu.name}（${stu.student_no}${pct}${timing}），${filledNote}`
+  const btnSpan=$('#faceFill span')
+  if(btnSpan)btnSpan.textContent='重新刷脸核验'
+ }
+
+ if(cert){
+  root.querySelectorAll('[data-reason]').forEach(btn=>{
+   btn.onclick=()=>{
+    const el=field('办理原因')
+    el.value=btn.dataset.reason
+    el.classList.add('autofilled')
+    dialogue.show()
+   }
+  })
+ }
+
  $('#faceFill').onclick=async e=>{
   const btn=e.currentTarget,status=$('#faceStatus')
   btn.disabled=true
   status.className=''
   status.textContent='请正对香橙派摄像头，正在识别…'
   try{
-   const r=await fetch('/face/identify',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
-   const res=await r.json()
+   const res=await identifyFace()
    if(!root.isConnected)return
    if(!res.matched){
     status.className='face-warn'
     status.textContent=res.message||'未识别到已录入测试学生'
     return
    }
-   const stu=res.student
-   const pct=Math.round((res.similarity||0)*100)
-   const timing=res.face_ms?` · 识别耗时 ${res.face_ms}ms`:''
-   faceTag=`${stu.name}（${stu.student_no}${stu.college?' · '+stu.college:''}）`
-   let filledNote='已绑定申请人身份核验'
-   if(kind==='宿舍报修'&&stu.dorm){
-    field('宿舍位置').value=stu.dorm
-    field('宿舍位置').classList.add('autofilled')
-    filledNote=`已自动填入宿舍「${stu.dorm}」`
-   }else if(kind==='失物招领'&&stu.dorm&&!field('地点').value.trim()){
-    field('地点').value=stu.dorm
-    field('地点').classList.add('autofilled')
-    filledNote=`已预填地点「${stu.dorm}」（可修改）`
-   }
-   status.className='face-ok'
-   status.textContent=`已识别：${stu.name}（${stu.student_no} · 相似度 ${pct}%${timing}），${filledNote}`
+   applyStudent(res.student,res.similarity,res.face_ms,res.face_token)
    dialogue.show()
   }catch{
    if(root.isConnected){status.className='face-warn';status.textContent='人脸识别服务暂不可用，请直接手动或语音填写'}
@@ -180,8 +323,20 @@ export async function openTicket(root,kind,first,notice,hideComposer){
    }catch(e){error(e)}
   }
  }
- if(first)root.fill(first)
- else dialogue.show(true)
+
+ // If the user already scanned their face on this kiosk session, prefill immediately!
+ if(currentFace?.student){
+  applyStudent(currentFace.student,currentFace.similarity,currentFace.face_ms,currentFace.face_token)
+ }
+ if(cert&&first&&choices.办理业务.includes(first)){
+  field('办理业务').value=first
+  field('办理业务').classList.add('autofilled')
+  dialogue.show(true)
+ }else if(first){
+  root.fill(first)
+ }else{
+  dialogue.show(true)
+ }
  // Cancellation and submission never run from the speech callback.
 
  $('#create').onclick=e=>run(e.target,async()=>{
@@ -191,7 +346,9 @@ export async function openTicket(root,kind,first,notice,hideComposer){
   if(missing){field(missing).focus();dialogue.show();return}
   if(ref)fields.关联招领单=ref
   if(faceTag)fields.刷脸核验=faceTag
-  try{result(await api('create',{kind,fields,code}),code)}
+  const payload={kind,fields,code}
+  if(activeFaceToken)payload.face_token=activeFaceToken
+  try{result(await api('create',payload),code)}
   catch(err){
    if(book&&root.isConnected){opts=await api('options');slots();dialogue.show()}
    throw err

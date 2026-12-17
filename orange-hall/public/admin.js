@@ -714,12 +714,18 @@ let cases=[]
 function renderCases(){
  const rows=cases.filter(x=>(!$('#scope').value||x.kind===$('#scope').value)&&(!$('#pending').checked||x.actions.length))
  $('#countCases').textContent=rows.length+' 笔 · '+rows.filter(x=>x.state==='待受理').length+' 笔待受理'
- $('#queue').innerHTML=rows.map(x=>`<details data-case="${x.id}">
- <summary><b>#${x.id}　${x.kind==='窗口预约'?'服务预约':esc(x.kind)}</b>　${esc(Object.values(x.fields)[0])}　<span>${x.state}</span></summary>
+ $('#queue').innerHTML=rows.map(x=>{
+  const headInfo=x.kind==='证件申办'
+   ?`${x.fields.办理业务||''}${x.fields.姓名?' · '+x.fields.姓名:''}${x.fields.学号?'（'+x.fields.学号+'）':''}`
+   :Object.values(x.fields)[0]
+  const verified=x.fields.刷脸核验?'　<em class="face-tag">刷脸已核验</em>':''
+  return `<details data-case="${x.id}">
+ <summary><b>#${x.id}　${x.kind==='窗口预约'?'服务预约':esc(x.kind)}</b>　${esc(headInfo)}${verified}　<span>${x.state}</span></summary>
  <p>${Object.entries(x.fields).map(([k,v])=>esc(k==='办理窗口'?'预约服务':k)+' · '+esc(v)).join('<br>')}</p>
  <ol>${x.history.map(([t,s,n])=>`<li>${t}　${s}　${esc(n)}</li>`).join('')}</ol>
  ${x.actions.length?`<input placeholder="填写处理意见，申请人可见" maxlength="200" aria-label="处理意见">
- ${x.actions.map(state=>`<button class="small" data-state="${state}">${state==='已驳回'?'驳回':(x.state==='待受理'?'受理 · ':'办结 · ')+state}</button>`).join('')}<p role="status"></p>`:''}</details>`).join('')||'暂无工单'
+ ${x.actions.map(state=>`<button class="small" data-state="${state}">${state==='已驳回'?'驳回':(x.state==='待受理'?'受理 · ':'办结 · ')+state}</button>`).join('')}<p role="status"></p>`:''}</details>`
+ }).join('')||'暂无工单'
 }
 async function loadCases(){
  try{
