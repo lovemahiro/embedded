@@ -22,7 +22,7 @@ const layer=document.createElement('div')
 layer.id='greet'
 layer.className='greet greet-attract'
 layer.hidden=true
-layer.innerHTML='<div class="greetcard"><img src="orange.svg" alt=""><p class="greetline">欢迎使用武理校园助手</p><p class="greethint">香橙派昇腾 NPU 守候中 · 走近或轻触屏幕唤醒小橙</p></div>'
+layer.innerHTML='<div class="greetcard"><img src="orange.svg" alt=""><p class="greetline">欢迎使用武理校园助手</p><p class="greethint">摄像头已就绪 · 走近或轻触屏幕唤醒小橙</p></div>'
 document.body.append(layer)
 
 const toast=document.createElement('div')
@@ -58,10 +58,9 @@ function welcomeVisitor(state){
  lastGreetAt=now
  const count=Math.max(1,Number(state.count||1))
  const [salute,voiceKey]=timeSlot()
- const engine=state.backend==='npu'?'昇腾 NPU':'视觉感知'
  toast.textContent=count>1
-   ?`${salute}！欢迎各位同学（${engine}检测到 ${count} 位访客），可直接语音提问或点击屏幕办理。`
-   :`${salute}！检测到您来到前台（${engine}），我是小橙，可直接语音咨询或刷脸填表。`
+   ?`${salute}！欢迎各位同学，可直接语音提问或点击屏幕办理。`
+   :`${salute}！我是小橙，可直接语音咨询或刷脸填表。`
  toast.hidden=false
  clearTimeout(toastTimer)
  toastTimer=setTimeout(()=>{toast.hidden=true},6200)

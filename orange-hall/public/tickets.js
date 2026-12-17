@@ -97,7 +97,7 @@ export async function openTicket(root,kind,first,notice,hideComposer){
  <button id="readPrompt">${icon('sound')}<span>朗读</span></button></div>
  <p id="next" role="status"></p><p id="heard">试着说「${examples[kinds.indexOf(kind)]}」</p>
  <details id="conversation" hidden><summary>本次对话</summary><ol id="turns"></ol></details></div>
- <div class="facebar"><button type="button" id="faceFill" class="face-btn">${icon('face')}<span>刷脸自动填表（昇腾 NPU）</span></button><span id="faceStatus" role="status"></span></div>
+ <div class="facebar"><button type="button" id="faceFill" class="face-btn">${icon('face')}<span>刷脸自动填表</span></button><span id="faceStatus" role="status"></span></div>
  ${lost?'<details id="lostList"><summary>查看招领公告，申请认领</summary><input id="keyword" placeholder="搜索物品或地点" autocomplete="off"><div id="found"></div></details>':''}
  <div class="casegrid">${keys.map(k=>`<label>${title(k)}${choices[k]?`<select name="${k}">${selectOptions(choices[k])}</select>`:`<input name="${k}" autocomplete="off" maxlength="${['物品','地点','宿舍位置'].includes(k)?32:120}">`}</label>`).join('')}</div>
  <p class="caution">仅在本系统内登记，不会提交给学校。请勿填写真实个人信息。${lost?'招领受理后公开物品和地点，特征仅供核验。':book?'仅开放未来七天工作日整点，每项服务每时段一人。':''}</p>
@@ -116,7 +116,7 @@ export async function openTicket(root,kind,first,notice,hideComposer){
   const btn=e.currentTarget,status=$('#faceStatus')
   btn.disabled=true
   status.className=''
-  status.textContent='请正对香橙派摄像头，正在通过昇腾 NPU 识别…'
+  status.textContent='请正对香橙派摄像头，正在识别…'
   try{
    const r=await fetch('/face/identify',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
    const res=await r.json()
@@ -128,7 +128,7 @@ export async function openTicket(root,kind,first,notice,hideComposer){
    }
    const stu=res.student
    const pct=Math.round((res.similarity||0)*100)
-   const timing=res.npu_ms?` · NPU ${res.npu_ms}ms`:''
+   const timing=res.face_ms?` · 识别耗时 ${res.face_ms}ms`:''
    faceTag=`${stu.name}（${stu.student_no}${stu.college?' · '+stu.college:''}）`
    let filledNote='已绑定申请人身份核验'
    if(kind==='宿舍报修'&&stu.dorm){
