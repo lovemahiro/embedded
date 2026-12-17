@@ -470,8 +470,10 @@ def _start_vision_server(backend_name: str, shared_ctx=None):
         def do_GET(self):
             parts = urlsplit(self.path)
             if parts.path == "/face/preview":
-                since = (parse_qs(parts.query).get("since") or [""])[0]
-                return self.preview(since)
+                qs = parse_qs(parts.query)
+                since = (qs.get("since") or [""])[0]
+                overlay = (qs.get("overlay") or [""])[0] in ("1", "true")
+                return self.preview(since, overlay=overlay)
             if parts.path != "/status":
                 return self._json(404, {"error": "not found"})
             eng = _get_face_engine(backend_name, shared_ctx)
@@ -485,21 +487,58 @@ def _start_vision_server(backend_name: str, shared_ctx=None):
                 **live,
             })
 
-        def preview(self, since: str = ""):
+        def preview(self, since: str = "", overlay: bool = False):
             global _PREVIEW_UNTIL
             _PREVIEW_UNTIL = time.time() + 3.0
             with _LIVE_LOCK:
                 frame = _LIVE["frame"]
                 ts = _LIVE["ts"]
+                boxes = list(_LIVE["boxes"])
+                count = int(_LIVE["count"])
+                npu_ms = float(_LIVE["npu_ms"])
+                live_backend = str(_LIVE["backend"] or backend_name)
             if frame is None or time.time() - ts > 3.0:
                 return self._json(503, {"error": "正在等待香橙派摄像头画面…"})
             # Skip re-encoding & sending ~18KB when no newer camera frame arrived yet.
             if since:
                 try:
                     if abs(float(since) - ts) < 1e-4:
-                        return self._json(200, {"unchanged": True, "frame_ts": ts})
+                        return self._json(200, {
+                            "unchanged": True, "frame_ts": ts,
+                            "count": count, "npu_ms": round(npu_ms, 1), "backend": live_backend,
+                        })
                 except ValueError:
                     pass
+            height, width = frame.shape[:2]
+            if overlay:
+                scale = min(1.0, 520.0 / max(width, height))
+                vis = (cv2.resize(frame, (max(1, int(width * scale)), max(1, int(height * scale))),
+                                  interpolation=cv2.INTER_AREA) if scale < 1.0 else frame.copy())
+                vh, vw = vis.shape[:2]
+                for idx, box in enumerate(boxes, 1):
+                    if len(box) < 4:
+                        continue
+                    x1 = max(0, min(vw - 1, int(round(box[0] * scale))))
+                    y1 = max(0, min(vh - 1, int(round(box[1] * scale))))
+                    x2 = max(0, min(vw - 1, int(round(box[2] * scale))))
+                    y2 = max(0, min(vh - 1, int(round(box[3] * scale))))
+                    if x2 > x1 + 4 and y2 > y1 + 4:
+                        cv2.rectangle(vis, (x1, y1), (x2, y2), (110, 220, 75), 2)
+                        tag = f"P{idx}"
+                        cv2.rectangle(vis, (x1, max(0, y1 - 18)), (min(vw, x1 + 36), y1), (36, 130, 78), -1)
+                        cv2.putText(vis, tag, (x1 + 4, max(13, y1 - 4)),
+                                    cv2.FONT_HERSHEY_SIMPLEX, 0.48, (255, 255, 255), 1, cv2.LINE_AA)
+                hud = f"{live_backend.upper()}  persons:{count}  {npu_ms:.1f}ms"
+                cv2.rectangle(vis, (8, 8), (min(vw - 8, 280), 32), (20, 38, 56), -1)
+                cv2.putText(vis, hud, (14, 25), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (140, 245, 195), 1, cv2.LINE_AA)
+                ok, jpeg = cv2.imencode(".jpg", vis, [int(cv2.IMWRITE_JPEG_QUALITY), 70])
+                if not ok:
+                    return self._json(503, {"error": "摄像头画面暂时无法显示。"})
+                return self._json(200, {
+                    "jpeg": base64.b64encode(jpeg.tobytes()).decode("ascii"),
+                    "frame_ts": ts, "count": count, "npu_ms": round(npu_ms, 1),
+                    "backend": live_backend, "boxes_count": len(boxes),
+                })
             eng = _get_face_engine(backend_name, shared_ctx)
             if eng is None:
                 hint = "人脸录入模型尚未就绪。"
@@ -511,7 +550,6 @@ def _start_vision_server(backend_name: str, shared_ctx=None):
                 frame_token = secrets.token_hex(8)
                 with _READY_LOCK:
                     _READY_FRAME.update(token=frame_token, frame=frame.copy(), ts=time.time())
-            height, width = frame.shape[:2]
             scale = min(1.0, 480.0 / max(width, height))
             small = (cv2.resize(frame, (max(1, int(width * scale)), max(1, int(height * scale))),
                                 interpolation=cv2.INTER_AREA) if scale < 1.0 else frame)
@@ -521,7 +559,7 @@ def _start_vision_server(backend_name: str, shared_ctx=None):
             return self._json(200, {
                 "jpeg": base64.b64encode(jpeg.tobytes()).decode("ascii"),
                 "frame_ts": ts, "ready": not hint, "hint": hint,
-                "frame_token": frame_token,
+                "frame_token": frame_token, "count": count, "npu_ms": round(npu_ms, 1),
             })
 
         def do_POST(self):

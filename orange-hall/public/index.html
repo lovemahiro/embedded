@@ -87,6 +87,21 @@
   <button id="closeOffices" type="button">关闭</button>
 </div>
 </dialog>
+<dialog id="faceScanDialog" class="face-scan-dlg" aria-labelledby="faceScanTitle">
+  <div class="face-scan-head">
+    <h2 id="faceScanTitle">香橙派刷脸识别</h2>
+    <button id="faceScanCancel" type="button">取消</button>
+  </div>
+  <div class="face-scan-stage" id="faceScanStage">
+    <canvas id="faceScanCanvas" aria-label="香橙派摄像头实时画面" hidden></canvas>
+    <span id="faceScanWait">正在连接香橙派摄像头…</span>
+    <div class="face-guide" aria-hidden="true"></div>
+  </div>
+  <p id="faceScanNote" role="status" aria-live="polite">请面向香橙派摄像头，对准绿框后将自动识别。</p>
+  <div class="face-scan-ops">
+    <button id="faceScanNow" type="button">立即识别</button>
+  </div>
+</dialog>
 <dialog id="prompt"><h2>还需要帮助吗？</h2><p>为保护隐私，即将清空本次咨询记录。</p><button id="stay">继续咨询</button><button id="leave">结束咨询</button></dialog>
 <script type="application/json" id="catalog">{}</script>
 <script type="module" src="app.js"></script>

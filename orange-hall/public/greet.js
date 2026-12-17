@@ -52,24 +52,60 @@ function timeSlot(){
  return ['晚上好','greet-evening']
 }
 
+let toastAction=null
+function showToast(text,duration=6200,action=null){
+ toastAction=action
+ toast.textContent=text
+ toast.classList.toggle('has-action',Boolean(action))
+ toast.hidden=false
+ clearTimeout(toastTimer)
+ toastTimer=setTimeout(()=>{toast.hidden=true;toastAction=null},duration)
+}
+
+async function tryFaceGreet(salute){
+ try{
+  const ctrl=new AbortController(),t=setTimeout(()=>ctrl.abort(),2600)
+  const r=await fetch('/face/greet',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:ctrl.signal})
+  clearTimeout(t)
+  if(!r.ok)return null
+  const data=await r.json()
+  if(!data?.matched||!data.student)return null
+  document.dispatchEvent(new CustomEvent('hall:face-adopt',{detail:data}))
+  const stu=data.student
+  const ready=Array.isArray(data.ready_tickets)?data.ready_tickets:[]
+  if(ready.length){
+   const firstBiz=ready[0].biz||'证件申办'
+   showToast(`${salute}，${stu.name}同学！您有 ${ready.length} 笔「${firstBiz}」已可领取，点击查看电子领证凭证 ›`,9500,()=>
+    document.dispatchEvent(new CustomEvent('hall:service',{detail:{kind:'进度查询',preset:'__face__'}})))
+  }else if(data.active_count>0){
+   showToast(`${salute}，${stu.name}同学！已自动刷脸登录，您有 ${data.active_count} 笔办理中工单（点击查看）›`,7800,()=>
+    document.dispatchEvent(new CustomEvent('hall:service',{detail:{kind:'进度查询',preset:'__face__'}})))
+  }else{
+   showToast(`${salute}，${stu.name}同学！已为您刷脸登录，办理校园卡、学生证或宿舍报修将自动填表。`,7200,null)
+  }
+  return data
+ }catch{return null}
+}
+
 function welcomeVisitor(state){
  const now=Date.now()
  if(now-lastGreetAt<GREET_COOLDOWN_MS)return
  lastGreetAt=now
  const count=Math.max(1,Number(state.count||1))
  const [salute,voiceKey]=timeSlot()
- toast.textContent=count>1
+ showToast(count>1
    ?`${salute}！欢迎各位同学，可直接语音提问或点击屏幕办理。`
-   :`${salute}！我是小橙，可直接语音咨询或刷脸填表。`
- toast.hidden=false
- clearTimeout(toastTimer)
- toastTimer=setTimeout(()=>{toast.hidden=true},6200)
+   :`${salute}！我是小橙，可直接语音咨询或刷脸填表。`)
  // Speak welcome greeting only when the visitor/kiosk enabled auto-audio.
  if($('#audio')?.getAttribute('aria-pressed')==='true'){
    try{
      const audio=new Audio('/voice/'+voiceKey)
      audio.play().catch(()=>{})
    }catch{}
+ }
+ // When a single visitor walks up and no modal is open, try silent NPU face greeting!
+ if(count===1&&!document.querySelector('dialog[open]')){
+   tryFaceGreet(salute)
  }
 }
 
@@ -146,7 +182,12 @@ layer.addEventListener('click',()=>{
  lastAction=Date.now()
  clear()
 })
-toast.addEventListener('click',()=>{toast.hidden=true})
+toast.addEventListener('click',()=>{
+ const fn=toastAction
+ toastAction=null
+ toast.hidden=true
+ if(fn)fn()
+})
 for(const type of ['pointerdown','keydown','input','wheel','touchmove'])
  document.addEventListener(type,()=>{lastAction=Date.now()},{passive:true})
 document.addEventListener('click',e=>{

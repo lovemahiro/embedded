@@ -537,6 +537,23 @@ function flashStudent(msg){
  flashStudent.timer=setTimeout(()=>{if(note.textContent===msg)note.textContent=''},7000)
 }
 
+let editingStudentId=null
+
+function setStudentEditMode(stu=null){
+ editingStudentId=stu?stu.id:null
+ $('#stu-no').value=stu?.student_no||''
+ $('#stu-name').value=stu?.name||''
+ $('#stu-dorm').value=stu?.dorm||''
+ $('#stu-college').value=stu?.college||''
+ $('#stu-save-edit').hidden=!stu
+ $('#stu-cancel-edit').hidden=!stu
+ $('#stu-cam').textContent=stu?'重新采集人脸并覆盖':'香橙派摄像头采集录入'
+ if(stu){
+  flashStudent(`正在编辑「${stu.name}（${stu.student_no}）」，改完点「保存信息修改」即可保留原人脸特征。`)
+  $('#faces').scrollIntoView({behavior:'smooth',block:'start'})
+ }
+}
+
 function renderStudents(){
  const body=$('#stu-body')
  if(!body)return
@@ -544,7 +561,7 @@ function renderStudents(){
  body.innerHTML=studentItems.length?studentItems.map(s=>`<tr data-sid="${s.id}">
   <td><b>${esc(s.student_no)}</b></td><td>${esc(s.name)}</td><td>${esc(s.dorm||'—')}</td>
   <td>${esc(s.college||'—')}</td><td>${esc(stamp(s.updated_ts))}</td>
-  <td><button class="small" data-del-stu>删除</button></td>
+  <td class="stu-ops"><button class="small" data-edit-stu>编辑</button><button class="small" data-del-stu>删除</button></td>
  </tr>`).join(''):'<tr><td colspan="6" class="empty">暂未录入测试学生，可用上方按钮采集录入。</td></tr>'
 }
 
@@ -710,8 +727,9 @@ async function previewEnrollment(){
 
 /* ---------- wiring ---------- */
 
-let cases=[]
+let cases=[],lastTopCaseId=0,newBadgeTimer=0
 function renderCases(){
+ const openIds=new Set($$('#queue details[open]').map(d=>Number(d.dataset.case)))
  const rows=cases.filter(x=>(!$('#scope').value||x.kind===$('#scope').value)&&(!$('#pending').checked||x.actions.length))
  $('#countCases').textContent=rows.length+' 笔 · '+rows.filter(x=>x.state==='待受理').length+' 笔待受理'
  $('#queue').innerHTML=rows.map(x=>{
@@ -719,7 +737,7 @@ function renderCases(){
    ?`${x.fields.办理业务||''}${x.fields.姓名?' · '+x.fields.姓名:''}${x.fields.学号?'（'+x.fields.学号+'）':''}`
    :Object.values(x.fields)[0]
   const verified=x.fields.刷脸核验?'　<em class="face-tag">刷脸已核验</em>':''
-  return `<details data-case="${x.id}">
+  return `<details data-case="${x.id}"${openIds.has(x.id)?' open':''}>
  <summary><b>#${x.id}　${x.kind==='窗口预约'?'服务预约':esc(x.kind)}</b>　${esc(headInfo)}${verified}　<span>${x.state}</span></summary>
  <p>${Object.entries(x.fields).map(([k,v])=>esc(k==='办理窗口'?'预约服务':k)+' · '+esc(v)).join('<br>')}</p>
  <ol>${x.history.map(([t,s,n])=>`<li>${t}　${s}　${esc(n)}</li>`).join('')}</ol>
@@ -727,16 +745,91 @@ function renderCases(){
  ${x.actions.map(state=>`<button class="small" data-state="${state}">${state==='已驳回'?'驳回':(x.state==='待受理'?'受理 · ':'办结 · ')+state}</button>`).join('')}<p role="status"></p>`:''}</details>`
  }).join('')||'暂无工单'
 }
-async function loadCases(){
+async function loadCases(silent=false){
  try{
-  cases=(await call('/admin/api/tickets/list',{method:'POST',body:'{}'})).items
-  renderCases()
+  const next=(await call('/admin/api/tickets/list',{method:'POST',body:'{}'})).items
+  const maxId=next.reduce((m,x)=>Math.max(m,Number(x.id)||0),0)
+  const added=lastTopCaseId>0&&maxId>lastTopCaseId?next.filter(x=>x.id>lastTopCaseId).length:0
+  const changed=JSON.stringify(next)!==JSON.stringify(cases)
+  cases=next
+  if(maxId>lastTopCaseId)lastTopCaseId=maxId
+  if(!silent||changed)renderCases()
+  if(added>0){
+   const badge=$('#newCasesBadge')
+   if(badge){
+    badge.textContent=`新工单 +${added}`
+    badge.hidden=false
+    clearTimeout(newBadgeTimer)
+    newBadgeTimer=setTimeout(()=>{badge.hidden=true},12000)
+   }
+  }
  }catch{
-  $('#queue').textContent='无法加载工单，请检查后台口令配置并刷新。'
+  if(!silent)$('#queue').textContent='无法加载工单，请检查后台口令配置并刷新。'
+ }
+}
+async function exportCasesCsv(){
+ const headers={}
+ if(token())headers['X-Admin-Token']=token()
+ const res=await fetch('/admin/api/tickets/export',{headers})
+ if(res.status===403){askToken('口令不正确，请重新输入。');return}
+ if(!res.ok)return
+ const blob=await res.blob()
+ const day=new Date().toISOString().slice(0,10).replace(/-/g,'')
+ const a=document.createElement('a')
+ a.href=URL.createObjectURL(blob)
+ a.download=`orange-hall-tickets-${day}.csv`
+ a.click()
+ setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+}
+let npuCtrl=null
+async function runNpuMonitor(){
+ const box=$('#npu-monitor'),canvas=$('#npu-canvas'),wait=$('#npu-wait'),meta=$('#npu-meta')
+ if(!box||!box.open||npuCtrl)return
+ npuCtrl=new AbortController()
+ const sig=npuCtrl.signal
+ let prevTs=null
+ try{
+  while(box.open&&!sig.aborted){
+   if(document.hidden||!$('#auth').hidden||$('#stu-preview')?.open){
+    await new Promise(r=>setTimeout(r,300))
+    continue
+   }
+   try{
+    const qs='overlay=1'+(prevTs!==null?`&since=${encodeURIComponent(prevTs)}`:'')
+    const frame=await call('/admin/api/students/preview?'+qs,{cache:'no-store',signal:sig})
+    if(!box.open||sig.aborted)break
+    const backend=String(frame.backend||'npu').toUpperCase()
+    meta.textContent=`引擎：${backend} · 实时检测人数：${frame.count??0} 人 · 推理耗时：${frame.npu_ms??0} ms`
+    if(!frame.unchanged&&frame.jpeg&&frame.frame_ts!==prevTs){
+     const bmp=await createImageBitmap(new Blob([b64ToBytes(frame.jpeg)],{type:'image/jpeg'}))
+     try{
+      if(!box.open||sig.aborted)break
+      if(canvas.width!==bmp.width||canvas.height!==bmp.height){
+       canvas.width=bmp.width;canvas.height=bmp.height
+      }
+      canvas.getContext('2d').drawImage(bmp,0,0)
+     }finally{bmp.close()}
+     canvas.hidden=false
+     wait.hidden=true
+     prevTs=frame.frame_ts
+    }
+   }catch(err){
+    if(sig.aborted||err.message==='forbidden')break
+    meta.textContent='等待香橙派摄像头与 NPU 服务…'
+   }
+   await new Promise(r=>setTimeout(r,140))
+  }
+ }finally{
+  npuCtrl=null
  }
 }
 $('#scope').onchange=$('#pending').onchange=renderCases
-$('#reloadCases').onclick=loadCases
+$('#reloadCases').onclick=()=>loadCases(false)
+if($('#exportCases'))$('#exportCases').onclick=exportCasesCsv
+if($('#npu-monitor'))$('#npu-monitor').ontoggle=()=>{
+ if($('#npu-monitor').open)runNpuMonitor()
+ else{npuCtrl?.abort();npuCtrl=null}
+}
 $('#queue').onclick=async event=>{
  const b=event.target.closest('button[data-state]')
  if(!b)return
@@ -813,6 +906,22 @@ function init(){
  })
  $('#stu-cam').onclick=previewEnrollment
  $('#stu-upload').onclick=()=>$('#stu-photo').click()
+ $('#stu-cancel-edit').onclick=()=>setStudentEditMode(null)
+ $('#stu-save-edit').onclick=async()=>{
+  if(!editingStudentId)return
+  const details=studentDetails()
+  if(!details)return
+  try{
+   await call('/admin/api/students/'+encodeURIComponent(editingStudentId),{
+    method:'POST',body:JSON.stringify(details)
+   })
+   setStudentEditMode(null)
+   flashStudent(`已更新学生信息：${details.name}（${details.student_no}），原人脸特征已保留。`)
+   await load()
+  }catch(err){
+   flashStudent(err.message==='forbidden'?'需要口令。':'保存修改失败，请检查学号是否重复。')
+  }
+ }
  $('#stu-photo').onchange=async e=>{
   const file=e.target.files?.[0]
   e.target.value=''
@@ -827,11 +936,19 @@ function init(){
   }
  }
  $('#stu-body').addEventListener('click',async e=>{
+  const row=e.target.closest('tr[data-sid]')
+  if(!row)return
+  const sid=Number(row.dataset.sid)
+  if(e.target.closest('[data-edit-stu]')){
+   const stu=studentItems.find(x=>x.id===sid)
+   if(stu)setStudentEditMode(stu)
+   return
+  }
   if(!e.target.closest('[data-del-stu]'))return
-  const sid=e.target.closest('tr[data-sid]')?.dataset.sid
   if(!sid||!confirm('确认删除该测试学生人脸记录？'))return
   try{
    await call('/admin/api/students/'+encodeURIComponent(sid),{method:'DELETE'})
+   if(editingStudentId===sid)setStudentEditMode(null)
    flashStudent('已删除测试学生人脸记录。')
    await load()
   }catch(err){flashStudent(err.message==='forbidden'?'需要口令。':'删除失败。')}
@@ -868,6 +985,11 @@ function init(){
  })
  syncNewForm()
  load()
+ setInterval(()=>{
+  if(document.hidden||!$('#auth').hidden||document.querySelector('dialog[open]'))return
+  if(document.activeElement?.closest?.('#queue input'))return
+  loadCases(true)
+ },5000)
 }
 
 init()

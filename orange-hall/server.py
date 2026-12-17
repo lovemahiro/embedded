@@ -2,6 +2,8 @@
 import argparse
 from collections import OrderedDict
 from contextlib import closing
+import csv
+import io
 import re
 import secrets
 from functools import lru_cache
@@ -308,14 +310,15 @@ def clear_face_session(token):
             _face_sessions.pop(token, None)
 
 
-def identify_live_student():
+def identify_live_student(frame_token=""):
     """Run live Orange Pi camera face recognition against enrolled students."""
     students = admin.student_list(include_embedding=True)
     if not students:
         return {"matched": False, "found": False,
                 "message": "测试学生人脸库为空，请先在运营看板录入测试人脸。"}
+    req_body = {"frame_token": str(frame_token)[:32]} if frame_token else {}
     try:
-        status, res = vision_request("/face/embed", {}, timeout=10.0)
+        status, res = vision_request("/face/embed", req_body, timeout=10.0)
     except Exception:
         return {"matched": False, "found": False,
                 "message": "香橙派视觉服务未就绪，请检查 presence 服务与摄像头。"}
@@ -337,6 +340,27 @@ def identify_live_student():
         "backend": res.get("backend", ""), "npu_ms": res.get("npu_ms", 0),
         "face_ms": res.get("face_ms", 0),
     }
+
+
+def export_tickets_csv():
+    """Export all tickets as UTF-8 BOM CSV for direct Excel download."""
+    buf = io.StringIO()
+    buf.write("\ufeff")
+    writer = csv.writer(buf)
+    writer.writerow(["工单编号", "业务类型", "当前状态", "关联学号", "刷脸核验", "表单详情", "提交时间", "最新时间", "最新意见"])
+    with closing(admin._connect()) as db:
+        rows = db.execute("SELECT id, kind, fields, state, history, student_no FROM tickets ORDER BY id DESC").fetchall()
+    for row in rows:
+        fields = json.loads(row["fields"] or "{}")
+        history = json.loads(row["history"] or "[]")
+        face_tag = fields.get("刷脸核验", "")
+        detail = "；".join(f"{k}:{v}" for k, v in fields.items() if k != "刷脸核验")
+        first_ts = history[0][0] if history else ""
+        last_ts = history[-1][0] if history else ""
+        last_note = history[-1][2] if history else ""
+        writer.writerow([f"#{row['id']}", row["kind"], row["state"], row["student_no"] or "",
+                         face_tag, detail, first_ts, last_ts, last_note])
+    return buf.getvalue().encode("utf-8")
 
 
 def vision_request(path, payload=None, timeout=8.0):
@@ -1271,6 +1295,24 @@ class Handler(BaseHTTPRequestHandler):
             if not self.authorized():
                 return self.reply(403)
             return self.send_json({"items": kb.offices_list()})
+        if path == "/face/preview":
+            since = (parse_qs(urlsplit(self.path).query).get("since") or [""])[0]
+            target = "/face/preview" + ("?since=" + since if since else "")
+            try:
+                status, preview = vision_request(target, timeout=2.5)
+            except (OSError, ValueError, http.client.HTTPException):
+                return self.reply(503, data="正在等待香橙派摄像头服务…".encode())
+            if status != 200:
+                return self.reply(503, data=(preview.get("error") or "摄像头画面暂不可用。").encode())
+            return self.send_json(preview)
+        if path == "/admin/api/tickets/export":
+            if not self.authorized():
+                return self.reply(403)
+            try:
+                data = export_tickets_csv()
+            except Exception:
+                return self.reply(503)
+            return self.reply(200, "text/csv; charset=utf-8", data)
         if path == "/admin/api/students/preview":
             if not self.authorized() or (not os.environ.get("ADMIN_TOKEN") and
                                          self.client_address[0] not in ("127.0.0.1", "::1")):
@@ -1328,10 +1370,35 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(503)
             return self.send_json({"ok": True})
         if path == "/face/identify":
+            payload = self.read_json(1024) or {}
             try:
-                return self.send_json(identify_live_student())
+                return self.send_json(identify_live_student(payload.get("frame_token") or ""))
             except Exception:
                 return self.reply(503)
+        if path == "/face/greet":
+            try:
+                info = identify_live_student()
+            except Exception:
+                return self.send_json({"matched": False})
+            if not info.get("matched"):
+                return self.send_json({"matched": False})
+            stu = info["student"]
+            try:
+                with closing(admin._connect()) as db:
+                    all_items = tickets.list_by_student(db, stu["student_no"])
+            except Exception:
+                all_items = []
+            ready_tickets = [
+                {"id": x["id"], "kind": x["kind"], "biz": x["fields"].get("办理业务") or x["kind"]}
+                for x in all_items if x["state"] == "可领取"
+            ]
+            active_count = sum(1 for x in all_items if x["state"] in ("待受理", "制证中", "维修中", "核验中", "已预约"))
+            return self.send_json({
+                **info,
+                "ready_tickets": ready_tickets,
+                "active_count": active_count,
+                "total_count": len(all_items),
+            })
         if path == "/face/logout":
             payload = self.read_json(1024) or {}
             clear_face_session(payload.get("face_token"))
@@ -1346,7 +1413,7 @@ class Handler(BaseHTTPRequestHandler):
                 info = {"matched": True, "found": True, "student": stu, "face_token": tok}
             else:
                 try:
-                    info = identify_live_student()
+                    info = identify_live_student(payload.get("frame_token") or "")
                 except Exception:
                     return self.reply(503)
                 if not info.get("matched"):
@@ -1373,6 +1440,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(400, data=str(err).encode())
             except Exception:
                 return self.reply(503)
+        if path.startswith("/admin/api/students/") and path.count("/") == 4:
+            if not self.authorized():
+                return self.reply(403)
+            sid = unquote(path[len("/admin/api/students/"):])
+            if not sid.isdigit():
+                return self.reply(400)
+            payload = self.read_json(4096)
+            if payload is None:
+                return self.reply(400)
+            try:
+                updated = admin.student_update_info(int(sid), payload)
+            except ValueError as err:
+                return self.reply(400, data=str(err).encode())
+            except Exception:
+                return self.reply(503)
+            return self.send_json({"ok": True, "student": updated})
         if path == "/admin/api/students":
             if not self.authorized():
                 return self.reply(403)

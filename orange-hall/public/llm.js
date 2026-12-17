@@ -20,7 +20,28 @@ function attachVoiceButton(voiceKey){
  btn.disabled=false
 }
 
-function renderRagMeta(replyEl,body){
+function recommendActions(q,answer){
+ const text=`${q||''} ${answer||''}`
+ const acts=[]
+ if(/校园卡|一卡通|饭卡|补卡|挂失/.test(text)){
+  acts.push({kind:'证件申办',preset:/挂失/.test(q||'')?'校园卡挂失':'校园卡补办',label:/挂失/.test(q||'')?'刷脸自助校园卡挂失':'刷脸自助补办校园卡',face:true})
+ }
+ if(/学生证|乘车区间|优惠卡/.test(text)){
+  acts.push({kind:'证件申办',preset:/乘车区间|优惠卡/.test(text)?'学生证乘车区间变更':'学生证补办',label:/乘车区间|优惠卡/.test(text)?'刷脸申请乘车区间变更':'刷脸自助补办学生证',face:true})
+ }
+ if(/在读证明|在校证明|学籍证明/.test(text)){
+  acts.push({kind:'证件申办',preset:'在读证明开具',label:'刷脸自助申办在读证明',face:true})
+ }
+ if(/报修|维修|空调|水电|门窗|断网|漏水/.test(text)){
+  acts.push({kind:'宿舍报修',preset:'',label:'刷脸一键宿舍报修',face:true})
+ }
+ if(/失物|招领|捡到|丢了|寻物/.test(text)){
+  acts.push({kind:'失物招领',preset:'',label:'失物招领登记',face:false})
+ }
+ return acts.slice(0,2)
+}
+
+function renderRagMeta(replyEl,body,q=''){
  replyEl.querySelector('.rag-meta')?.remove()
  const box=document.createElement('div')
  box.className='rag-meta'
@@ -30,7 +51,11 @@ function renderRagMeta(replyEl,body){
      ?`<span class="rag-badge">本地知识库 RAG · ${esc(body.model||'AI')}</span>`
      :'<span class="rag-badge">本地楼栋办事处目录</span>'
  const srcs=(body.sources||[]).slice(0,4).map(s=>`<span class="rag-src">${esc(s.title)}</span>`).join('')
- box.innerHTML=badge+(srcs?`<div class="rag-sources">${srcs}</div>`:'')
+ const acts=recommendActions(q,body.answer)
+ const actHtml=acts.length?`<div class="rag-actions">${acts.map(a=>
+  `<button type="button" class="dest${a.face?' dest-face':''}" data-service="${esc(a.kind)}"${a.preset?` data-service-preset="${esc(a.preset)}"`:''}>${a.face?icon('face'):''}${esc(a.label)}</button>`
+ ).join('')}</div>`:''
+ box.innerHTML=badge+(srcs?`<div class="rag-sources">${srcs}</div>`:'')+actHtml
  replyEl.append(box)
 }
 
@@ -161,7 +186,7 @@ async function enhance({q,expected,manual,history,onAnswer}){
  if(body&&['rag','catalog','guide'].includes(body.mode)&&body.answer?.trim()){
    article.textContent=body.answer
    onAnswer?.(body.answer)
-   renderRagMeta(replyEl,body)
+   renderRagMeta(replyEl,body,q)
    if(body.voice)attachVoiceButton(body.voice)
    if(body.building_key)window.hallMap?.showPoint?.(body.building_key)
  }else{

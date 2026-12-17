@@ -318,6 +318,32 @@ def student_upsert(data, embedding):
     return dict(row)
 
 
+def student_update_info(student_id, data):
+    """Update student metadata without changing the stored face embedding."""
+    sid = int(student_id)
+    student_no = str(data.get("student_no") or "").strip()[:32]
+    name = str(data.get("name") or "").strip()[:40]
+    dorm = str(data.get("dorm") or "").strip()[:48]
+    college = str(data.get("college") or "").strip()[:60]
+    phone = str(data.get("phone") or "").strip()[:32]
+    if not student_no or not name:
+        raise ValueError("学号和姓名不能为空")
+    ts = datetime.now().isoformat(timespec="seconds")
+    try:
+        _write(
+            "UPDATE students SET student_no=?, name=?, dorm=?, college=?, phone=?, updated_ts=?"
+            " WHERE id=?",
+            (student_no, name, dorm, college, phone, ts, sid),
+        )
+    except sqlite3.IntegrityError:
+        raise ValueError("该学号已存在，请换一个学号")
+    rows = _rows("SELECT id, student_no, name, dorm, college, phone, updated_ts"
+                 " FROM students WHERE id = ?", (sid,))
+    if not rows:
+        raise ValueError("未找到该学生记录")
+    return dict(rows[0])
+
+
 def student_delete(student_id):
     """Remove one demo student record."""
     _write("DELETE FROM students WHERE id = ?", (int(student_id),))

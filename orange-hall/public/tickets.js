@@ -19,6 +19,15 @@ function setFaceSession(next){
  currentFace=next||null
  document.dispatchEvent(new CustomEvent('hall:face',{detail:currentFace}))
 }
+export function adoptFaceSession(res){
+ if(!res?.matched||!res?.student)return
+ setFaceSession({
+  student:res.student,
+  face_token:res.face_token||currentFace?.face_token||'',
+  similarity:res.similarity||currentFace?.similarity||0,
+  face_ms:res.face_ms||currentFace?.face_ms||0,
+ })
+}
 export function clearFaceSession(){
  const tok=currentFace?.face_token
  setFaceSession(null)
@@ -29,18 +38,117 @@ export function clearFaceSession(){
   }catch{}
  }
 }
-export async function identifyFace(){
- const r=await fetch('/face/identify',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
+export async function identifyFace(frameToken=''){
+ const body=frameToken?{frame_token:frameToken}:{}
+ const r=await fetch('/face/identify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
  const res=await r.json()
- if(res.matched&&res.student){
-  setFaceSession({
-   student:res.student,
-   face_token:res.face_token||'',
-   similarity:res.similarity||0,
-   face_ms:res.face_ms||0,
-  })
- }
+ if(res.matched&&res.student)adoptFaceSession(res)
  return res
+}
+function b64ToBytes(b64){
+ const bin=atob(b64)
+ const bytes=new Uint8Array(bin.length)
+ for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i)
+ return bytes
+}
+let scanBusy=false
+export async function scanFaceWithPreview(heading='香橙派刷脸识别'){
+ const dlg=document.querySelector('#faceScanDialog')
+ if(!dlg||scanBusy)return identifyFace()
+ const titleEl=dlg.querySelector('#faceScanTitle')
+ const canvas=dlg.querySelector('#faceScanCanvas')
+ const waitEl=dlg.querySelector('#faceScanWait')
+ const stage=dlg.querySelector('#faceScanStage')
+ const note=dlg.querySelector('#faceScanNote')
+ const cancelBtn=dlg.querySelector('#faceScanCancel')
+ const snapBtn=dlg.querySelector('#faceScanNow')
+ const controller=new AbortController()
+ let prevTs=null,readyCount=0,forceSnap=false,lastToken='',result=null,previewErrors=0
+ titleEl.textContent=heading
+ canvas.hidden=true
+ waitEl.hidden=false
+ stage.dataset.ready='false'
+ note.dataset.ready='false'
+ note.textContent='请面向香橙派摄像头，对准中央后自动识别。'
+ snapBtn.disabled=false
+ cancelBtn.onclick=()=>dlg.close()
+ snapBtn.onclick=()=>{forceSnap=true}
+ dlg.addEventListener('close',()=>controller.abort(),{once:true})
+ scanBusy=true
+ dlg.showModal()
+ try{
+  while(dlg.open&&!controller.signal.aborted){
+   let frame=null
+   try{
+    const qs=prevTs!==null?`?since=${encodeURIComponent(prevTs)}`:''
+    const res=await fetch('/face/preview'+qs,{cache:'no-store',signal:controller.signal})
+    if(!res.ok)throw new Error(await res.text()||'preview failed')
+    frame=await res.json()
+    previewErrors=0
+    if(!dlg.open||controller.signal.aborted)break
+    if(!frame.unchanged&&frame.jpeg&&frame.frame_ts!==prevTs){
+     const bitmap=await createImageBitmap(new Blob([b64ToBytes(frame.jpeg)],{type:'image/jpeg'}))
+     try{
+      if(!dlg.open||controller.signal.aborted)break
+      if(canvas.width!==bitmap.width||canvas.height!==bitmap.height){
+       canvas.width=bitmap.width
+       canvas.height=bitmap.height
+      }
+      canvas.getContext('2d').drawImage(bitmap,0,0)
+     }finally{bitmap.close()}
+     canvas.hidden=false
+     waitEl.hidden=true
+     prevTs=frame.frame_ts
+     if(frame.frame_token)lastToken=frame.frame_token
+     readyCount=frame.ready?readyCount+1:0
+     stage.dataset.ready=String(Boolean(frame.ready))
+     note.dataset.ready=String(Boolean(frame.ready))
+     note.textContent=frame.ready?'正脸已锁定，正在识别身份…':(frame.hint||'请面向香橙派摄像头…')
+    }
+   }catch(err){
+    if(!dlg.open||controller.signal.aborted)break
+    previewErrors+=1
+    if(previewErrors>=3){
+     // Fall back gracefully if camera preview isn't available
+     result=await identifyFace()
+     break
+    }
+    note.textContent='正在连接香橙派摄像头…'
+   }
+   if((frame?.ready&&readyCount>=1)||forceSnap){
+    const useToken=forceSnap?lastToken:(frame?.frame_token||lastToken)
+    forceSnap=false
+    snapBtn.disabled=true
+    note.dataset.ready='true'
+    note.textContent='正在比对人脸特征…'
+    try{
+     const ident=await identifyFace(useToken)
+     if(!dlg.open||controller.signal.aborted)break
+     if(ident.matched){
+      result=ident
+      break
+     }
+     readyCount=0
+     note.dataset.ready='false'
+     note.textContent=(ident.message||'未匹配到已录入测试学生')+'（可调整正脸角度重试，或点右上角取消）'
+     await new Promise(r=>setTimeout(r,1100))
+    }catch{
+     note.textContent='识别请求失败，正在重试…'
+     await new Promise(r=>setTimeout(r,700))
+    }finally{
+     if(snapBtn.isConnected)snapBtn.disabled=false
+    }
+   }
+   await new Promise(r=>setTimeout(r,80))
+  }
+ }finally{
+  controller.abort()
+  if(dlg.open)dlg.close()
+  canvas.width=0
+  canvas.height=0
+  scanBusy=false
+ }
+ return result||{matched:false,cancelled:true,message:'已取消刷脸识别'}
 }
 
 async function api(op,data={}){
@@ -131,21 +239,54 @@ export async function openTicket(root,kind,first,notice,hideComposer){
     list.innerHTML='<p class="mytickets-empty">您名下暂无刷脸关联的工单。现在可以直接办理校园卡/学生证申办或宿舍报修。</p><div class="mytickets-quick"><button type="button" data-service="证件申办">去办理校园卡/学生证</button><button type="button" data-service="宿舍报修">去提交宿舍报修</button></div>'
     return
    }
-   list.innerHTML=data.items.map(item=>`<article class="mycard" data-tid="${item.id}">
+   list.innerHTML=data.items.map(item=>{
+    const isPickup=item.kind==='证件申办'&&item.state==='可领取'
+    const biz=item.fields?.办理业务||title(item.kind)
+    const pickupText=isPickup?`【武理电子领证凭证】#${item.id} ${biz}｜${stu.name}(${stu.student_no})｜状态：可领取｜领取点：南湖立德楼1楼学生事务大厅`:''
+    let passQr=''
+    if(isPickup){try{passQr=qrSvg(pickupText,'电子领证二维码')}catch{}}
+    const pickupBlock=isPickup?`<div class="pickup-pass">
+     <div class="pickup-info">
+      <span class="pickup-badge">电子领证凭证</span>
+      <strong>取件号 #${item.id} · ${escape(biz)}</strong>
+      <p>领取地点：南湖校区南院 · 立德楼 1 楼学生事务大厅（凭本人刷脸或扫码核验领取）</p>
+      <div class="pickup-ops">
+       <button type="button" class="pickup-qr-btn" data-pass-qr="${escape(pickupText)}" data-pass-title="电子领证凭证 · #${item.id}" data-pass-sub="${escape(biz+' · '+stu.name+'（'+stu.student_no+'）')}">${icon('qr')}放大领证码</button>
+       <button type="button" class="pickup-nav-btn" data-pass-nav="${biz.includes('学生证')?'B04':biz.includes('在读')?'A03':'B01'}">${icon('map')}导航去领证</button>
+      </div>
+     </div>
+     ${passQr?`<button type="button" class="pickup-qr" data-pass-qr="${escape(pickupText)}" data-pass-title="电子领证凭证 · #${item.id}" data-pass-sub="${escape(biz+' · '+stu.name+'（'+stu.student_no+'）')}" aria-label="放大电子领证二维码">${passQr}</button>`:''}
+    </div>`:''
+    return `<article class="mycard${isPickup?' mycard-pickup':''}" data-tid="${item.id}">
     <div class="mycard-head"><strong>#${item.id} · ${escape(title(item.kind))}</strong><span class="state-chip state-${item.state==='已取消'||item.state==='已驳回'?'off':item.state==='可领取'||item.state==='已修复'||item.state==='已归还'||item.state==='已办结'?'done':'live'}">${escape(item.state)}</span></div>
+    ${pickupBlock}
     <p class="mycard-fields">${Object.entries(item.fields).filter(([k])=>k!=='刷脸核验').map(([k,v])=>`${escape(title(k))}：${escape(k==='办理窗口'?display(v):v)}`).join('　|　')}</p>
     <ol class="mycard-hist">${item.history.map(([t,s,n])=>`<li><b>${escape(s)}</b> ${escape(t)} — ${escape(n)}</li>`).join('')}</ol>
     ${item.cancel?`<div class="mycard-ops"><button type="button" class="face-cancel" data-face-cancel="${item.id}">取消该申请</button></div>`:''}
-   </article>`).join('')
+   </article>`
+   }).join('')
   }
   const queryByFace=async(fresh=false)=>{
    const btn=$('#faceLookup'),status=$('#faceLookupStatus')
    btn.disabled=true
    if($('#faceRescan'))$('#faceRescan').disabled=true
    status.className=''
-   status.textContent=fresh||!currentFace?'请正对香橙派摄像头，正在识别并查询您的工单…':'正在刷新您的工单进度…'
    try{
-    const body=fresh?{fresh:true}:(currentFace?.face_token?{face_token:currentFace.face_token}:{})
+    let body
+    if(fresh||!currentFace?.face_token){
+     status.textContent='请面向香橙派摄像头完成刷脸核验…'
+     const scanned=await scanFaceWithPreview('刷脸查我的工单')
+     if(!root.isConnected)return
+     if(!scanned.matched){
+      status.className='face-warn'
+      status.textContent=scanned.cancelled?'已取消刷脸查询':(scanned.message||'未识别到已录入测试学生')
+      return
+     }
+     body={face_token:scanned.face_token}
+    }else{
+     status.textContent='正在刷新您的工单进度…'
+     body={face_token:currentFace.face_token}
+    }
     const data=await faceApi('tickets',body)
     if(!root.isConnected)return
     if(!data.matched){
@@ -154,12 +295,7 @@ export async function openTicket(root,kind,first,notice,hideComposer){
      $('#myTicketList').innerHTML=''
      return
     }
-    setFaceSession({
-     student:data.student,
-     face_token:data.face_token||currentFace?.face_token||'',
-     similarity:data.similarity||currentFace?.similarity||0,
-     face_ms:data.face_ms||currentFace?.face_ms||0,
-    })
+    adoptFaceSession(data)
     renderMine(data)
    }catch(err){
     if(root.isConnected){status.className='face-warn';status.textContent=err.message||'刷脸查询失败，请重试'}
@@ -171,6 +307,22 @@ export async function openTicket(root,kind,first,notice,hideComposer){
   $('#faceLookup').onclick=()=>queryByFace(false)
   if($('#faceRescan'))$('#faceRescan').onclick=()=>queryByFace(true)
   $('#myTicketList').addEventListener('click',async e=>{
+   const qrBtn=e.target.closest('[data-pass-qr]')
+   if(qrBtn){
+    document.dispatchEvent(new CustomEvent('hall:qr',{detail:{
+     title:qrBtn.dataset.passTitle||'电子领证凭证',
+     subtitle:qrBtn.dataset.passSub||'',
+     payload:qrBtn.dataset.passQr,
+     hint:'到南湖立德楼 1 楼学生事务大厅出示此二维码或刷脸即可核验领取。',
+     copyText:qrBtn.dataset.passQr
+    }}))
+    return
+   }
+   const navBtn=e.target.closest('[data-pass-nav]')
+   if(navBtn){
+    document.dispatchEvent(new CustomEvent('hall:nav-place',{detail:{placeId:navBtn.dataset.passNav}}))
+    return
+   }
    const b=e.target.closest('[data-face-cancel]')
    if(!b||!currentFace?.face_token)return
    const id=Number(b.dataset.faceCancel)
@@ -275,13 +427,13 @@ export async function openTicket(root,kind,first,notice,hideComposer){
   const btn=e.currentTarget,status=$('#faceStatus')
   btn.disabled=true
   status.className=''
-  status.textContent='请正对香橙派摄像头，正在识别…'
+  status.textContent='请面向香橙派摄像头完成刷脸核验…'
   try{
-   const res=await identifyFace()
+   const res=await scanFaceWithPreview('刷脸自动填表')
    if(!root.isConnected)return
    if(!res.matched){
     status.className='face-warn'
-    status.textContent=res.message||'未识别到已录入测试学生'
+    status.textContent=res.cancelled?'已取消刷脸核验，可重新点击或手动填写':(res.message||'未识别到已录入测试学生')
     return
    }
    applyStudent(res.student,res.similarity,res.face_ms,res.face_token)

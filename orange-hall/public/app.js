@@ -1,4 +1,4 @@
-import {shortcuts,openTicket,faceSession,identifyFace,clearFaceSession} from './tickets.js'
+import {shortcuts,openTicket,faceSession,adoptFaceSession,scanFaceWithPreview,clearFaceSession} from './tickets.js'
 import {intent} from './fill.js'
 import {resolve} from './guide.js'
 import {directory,serviceLinks} from './directory.js'
@@ -280,6 +280,9 @@ function handleText(text,voice=false){
    return
  }
  if(/^(服务目录|办事指南|全部服务|校园服务)$/.test(norm(text))){input.value='';showTab('book');return}
+ if(/^(?:返回首页|回到首页|首页|结束办理|重新开始|退出登录|清空记录)$/.test(norm(text))){input.value='';reset();return}
+ if(/^(?:刷脸登录|人脸登录|扫脸登录|识别我的身份)$/.test(norm(text))){input.value='';$('#face-pill')?.click();return}
+ if(/刷脸查|查我的工单|查我的进度|我的工单|我的申请|我的办理进度/.test(norm(text))){input.value='';return service('进度查询','__face__',voice)}
  if(campusQuestion(text))return
  const kind=intent(text)
  if(kind){
@@ -593,6 +596,17 @@ async function init(){
    const d=e.detail
    if(d?.kind)service(d.kind,d.preset||'')
  })
+ document.addEventListener('hall:face-adopt',e=>{
+   if(e.detail?.matched)adoptFaceSession(e.detail)
+ })
+ document.addEventListener('hall:nav-place',e=>{
+   const placeId=e.detail?.placeId
+   if(!placeId)return
+   showTab('home')
+   setRoute(placeId)
+   if(matchMedia('(max-width: 800px)').matches)map.scrollIntoView({block:'start'})
+   else openMap(true)
+ })
  const syncFacePill=()=>{
    const pill=$('#face-pill')
    if(!pill)return
@@ -616,14 +630,12 @@ async function init(){
      return
    }
    btn.disabled=true
-   const label=btn.querySelector('span')
-   label.textContent='识别中…'
    try{
-     const res=await identifyFace()
+     const res=await scanFaceWithPreview('香橙派刷脸登录')
      if(res.matched&&res.student){
        const ms=res.face_ms?`（${res.face_ms}ms）`:''
        notice(`已识别 ${res.student.name}（${res.student.student_no}）${ms}，办理证件/报修将自动填表，点击右上角可查我的工单。`)
-     }else{
+     }else if(!res.cancelled){
        notice(res.message||'未识别到已录入测试学生，请正对香橙派摄像头再试。')
      }
    }catch{
@@ -707,13 +719,13 @@ async function init(){
    }
  })
  document.addEventListener('keydown',e=>{
-   if(e.key==='Escape'&&!$('#sources').open&&!$('#qrDialog').open&&!$('#officeDialog').open)openMap(false)
+   if(e.key==='Escape'&&!$('#sources').open&&!$('#qrDialog').open&&!$('#officeDialog').open&&!$('#faceScanDialog')?.open)openMap(false)
  })
  for(const type of ['pointerdown','keydown','input','wheel','touchmove'])document.addEventListener(type,()=>idle=Date.now(),{passive:true})
  $('#stay').onclick=()=>{$('#prompt').close();idle=Date.now()}
  $('#leave').onclick=reset
  setInterval(()=>{
-   if(!active&&!input.value&&!currentPoint&&area==='jh'&&!$('#sources').open&&!$('#qrDialog').open&&!$('#officeDialog').open&&tab==='home'&&!auto&&!map.classList.contains('big'))return
+   if(!active&&!input.value&&!currentPoint&&!faceSession()&&area==='jh'&&!$('#sources').open&&!$('#qrDialog').open&&!$('#officeDialog').open&&!$('#faceScanDialog')?.open&&tab==='home'&&!auto&&!map.classList.contains('big'))return
    if(Date.now()-idle>120000)reset()
    else if(Date.now()-idle>105000&&!$('#prompt').open)$('#prompt').showModal()
  },1000)

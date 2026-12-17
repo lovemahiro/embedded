@@ -36,13 +36,27 @@
       <div class="card" data-k="dwell"><span>平均停留</span><b id="v-dwell">—</b></div>
     </div>
     <div id="system-bar" class="sysbar" aria-label="板端硬件与AI引擎状态"></div>
+    <details id="npu-monitor" class="npu-monitor">
+      <summary>昇腾 NPU 实时视觉监控（点击展开查看实时检测框与推理耗时）</summary>
+      <div class="npu-body">
+        <div class="npu-stage">
+          <canvas id="npu-canvas" aria-label="昇腾 NPU 实时视觉检测画面" hidden></canvas>
+          <span id="npu-wait">正在连接香橙派摄像头与 NPU 推理画面…</span>
+        </div>
+        <div class="npu-side">
+          <p id="npu-meta" class="npu-meta">等待数据…</p>
+          <p class="hint">由香橙派 AI Pro 昇腾 310B NPU 本地实时推理（YOLOv5s），仅在展开此监控窗时传输预览帧，收起即停止占用带宽。</p>
+        </div>
+      </div>
+    </details>
     <p class="hint">咨询统计记录问题文本与命中结果，业务工单另存表单和处理记录，不保存 IP、录音或设备标识。数据保存在香橙派本地 SQLite。</p>
   </section>
   <section id="cases" class="panel">
-    <div class="panelhead"><h2>业务办理</h2><span id="countCases" class="stamp"></span>
+    <div class="panelhead"><h2>业务办理</h2><span id="countCases" class="stamp"></span><span id="newCasesBadge" class="new-badge" hidden></span>
     <select id="scope" aria-label="业务筛选"><option value="">全部业务</option><option>证件申办</option><option>宿舍报修</option><option>失物招领</option><option value="窗口预约">服务预约</option></select>
     <label><input type="checkbox" id="pending"> 仅未办结</label>
-    <button class="small" id="reloadCases">刷新工单</button></div>
+    <button class="small" id="reloadCases">刷新工单</button>
+    <button class="small" id="exportCases">导出 CSV</button></div>
     <div id="queue"></div>
   </section>
   <section id="charts" class="panel" aria-label="统计图表">
@@ -79,6 +93,8 @@
         <div class="wide faceops">
           <button id="stu-cam" type="button" class="primary">香橙派摄像头采集录入</button>
           <button id="stu-upload" type="button" class="small">上传正面照片录入</button>
+          <button id="stu-save-edit" type="button" class="primary" hidden>保存信息修改（保留原人脸）</button>
+          <button id="stu-cancel-edit" type="button" class="small" hidden>取消编辑</button>
         </div>
         <p id="stu-note" class="note" role="status"></p>
       </div>
