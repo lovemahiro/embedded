@@ -39,10 +39,9 @@ function updatePill(state){
    return
  }
  const count=Math.max(0,Number(state.count||0))
- const engine=state.backend==='npu'?'昇腾 NPU':'视觉感知'
  pill.hidden=false
  pill.classList.toggle('active',count>0)
- pill.querySelector('span').textContent=count>0?`${engine} · ${count} 人`:`${engine} · 待机`
+ pill.querySelector('span').textContent=count>0?`当前有 ${count} 位访客`:'小橙待命中'
 }
 
 function timeSlot(){
