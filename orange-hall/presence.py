@@ -480,15 +480,17 @@ def _start_vision_server(backend_name: str):
             if scale < 1:
                 frame = cv2.resize(frame, (int(width * scale), int(height * scale)),
                                    interpolation=cv2.INTER_AREA)
+            ok, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 83])
+            if not ok:
+                return self._json(503, {"error": "摄像头画面暂时无法显示。"})
+            # Judge the same JPEG that the browser sends back for enrollment.
             eng = _get_face_engine(backend_name)
             if eng is None:
                 hint = "人脸录入模型尚未就绪。"
             else:
+                preview = cv2.imdecode(jpeg, cv2.IMREAD_COLOR)
                 with _FACE_LOCK:
-                    hint = eng.enrollment_hint(frame)
-            ok, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 83])
-            if not ok:
-                return self._json(503, {"error": "摄像头画面暂时无法显示。"})
+                    hint = eng.enrollment_hint(preview)
             return self._json(200, {
                 "jpeg": base64.b64encode(jpeg.tobytes()).decode("ascii"),
                 "frame_ts": ts, "ready": not hint, "hint": hint,

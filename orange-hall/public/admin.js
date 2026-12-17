@@ -572,8 +572,7 @@ async function saveStudent(details, imageB64){
 
 function reportEnrollmentError(err){
  if(err.message==='forbidden'){
-  if(tokenMode&&!currentUser)askToken('口令不正确，请重新输入。')
-  else flashStudent('当前账号没有录入权限。')
+  askToken('口令不正确，请重新输入。')
  }else{
   flashStudent(err instanceof TypeError?'网络或服务异常，请确认香橙派视觉服务已启动。':err.message)
  }
@@ -605,7 +604,8 @@ async function previewEnrollment(){
   if(note.textContent!==message)note.textContent=message
   note.dataset.ready=String(ready)
  }
- let saving=false, previousFrame=null, readyFrames=0
+ let saving=false, previousFrame=null
+ const recentFrames=[]
  const cancel=e=>{if(saving)e.preventDefault()}
  dialog.addEventListener('cancel',cancel)
  dialog.addEventListener('close',()=>controller.abort(),{once:true})
@@ -632,19 +632,25 @@ async function previewEnrollment(){
      }finally{bitmap.close()}
      canvas.hidden=false
      placeholder.hidden=true
+     // Allow one missed detection, but never count a repeated or stale frame.
+     if(previousFrame!==null&&(frame.frame_ts<previousFrame||frame.frame_ts-previousFrame>2)){
+      recentFrames.length=0
+     }
      previousFrame=frame.frame_ts
-     readyFrames=frame.ready?readyFrames+1:0
+     recentFrames.push(frame.ready)
+     if(recentFrames.length>3)recentFrames.shift()
      updateNote(frame.ready?'正脸清晰，请保持不动。':frame.hint,frame.ready)
     }
    }catch(err){
     if(!dialog.open||controller.signal.aborted)return
     if(err.message==='forbidden'||err.message==='unauthorized')throw err
-    readyFrames=0
+    recentFrames.length=0
+    previousFrame=null
     canvas.hidden=true
     placeholder.hidden=false
     updateNote('正在重新连接摄像头…')
    }
-   if(readyFrames>=2){
+   if(frame?.ready&&recentFrames.filter(Boolean).length>=2){
     saving=true
     stop.disabled=true
     updateNote('正脸清晰，正在录入…',true)
