@@ -85,7 +85,7 @@ def _crop_roi(frame, box=None):
 class _NpuSFace:
     """Runs SFace [1,3,112,112] FP32 -> [1,128] FP32 on Ascend 310B NPU."""
 
-    def __init__(self, om_path: Path, own_context: bool = False):
+    def __init__(self, om_path: Path, own_context: bool = False, shared_ctx=None):
         import acl
         self._acl = acl
         self._own = own_context
@@ -98,7 +98,9 @@ class _NpuSFace:
             acl.rt.set_device(0)
             self._ctx, _ = acl.rt.create_context(0)
         else:
-            self._ctx = None
+            self._ctx = shared_ctx
+            if self._ctx is not None:
+                acl.rt.set_context(self._ctx)
         self._model, ret = acl.mdl.load_from_file(str(om_path))
         if ret != 0:
             raise RuntimeError(f"load face om failed: {ret}")
@@ -119,6 +121,8 @@ class _NpuSFace:
         rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
         chw = np.ascontiguousarray(rgb.transpose(2, 0, 1).astype(np.float32))
         acl = self._acl
+        if self._ctx is not None:
+            acl.rt.set_context(self._ctx)
         ctypes.memmove(self._in_host, chw.ctypes.data, self._in_bytes)
         acl.rt.memcpy(self._in_dev, self._in_bytes, self._in_host, self._in_bytes, self._h2d)
         ret = acl.mdl.execute(self._model, self._in_ds, self._out_ds)
@@ -196,21 +200,25 @@ class _OnnxSFace:
 class FaceEngine:
     """Detect the primary face (optionally guided by an Ascend NPU person box) and embed it."""
 
-    def __init__(self, folder: Path = FACE_DIR, share_acl_context: bool = False):
+    YUNET_SIZE = 320
+
+    def __init__(self, folder: Path = FACE_DIR, share_acl_context: bool = False, shared_ctx=None):
         self.folder = Path(folder)
         self._yunet = None
         self._haar = None
         self._rec = None
         self.backend = ""
-        self._load(share_acl_context)
+        self._load(share_acl_context, shared_ctx)
 
-    def _load(self, share_acl_context: bool):
+    def _load(self, share_acl_context: bool, shared_ctx=None):
         cv2, np = _import_cv2_np()
         yunet_path = self.folder / "face_detection_yunet_2023mar.onnx"
         if yunet_path.is_file() and hasattr(cv2, "FaceDetectorYN"):
             try:
-                self._yunet = cv2.FaceDetectorYN.create(str(yunet_path), "", (320, 320), 0.72, 0.3, 10)
-                self._yunet.detect(np.zeros((320,320,3), dtype=np.uint8))
+                self._yunet = cv2.FaceDetectorYN.create(
+                    str(yunet_path), "", (self.YUNET_SIZE, self.YUNET_SIZE), 0.72, 0.3, 10
+                )
+                self._yunet.detect(np.zeros((self.YUNET_SIZE, self.YUNET_SIZE, 3), dtype=np.uint8))
             except Exception:
                 self._yunet = None
         for d in (getattr(getattr(cv2, "data", None), "haarcascades", ""),
@@ -227,7 +235,7 @@ class FaceEngine:
         onnx_path = self.folder / "face_recognition_sface_2021dec.onnx"
         if om_path.is_file():
             try:
-                self._rec = _NpuSFace(om_path, own_context=not share_acl_context)
+                self._rec = _NpuSFace(om_path, own_context=not share_acl_context, shared_ctx=shared_ctx)
                 self.backend = self._rec.name
                 return
             except Exception:
@@ -240,47 +248,73 @@ class FaceEngine:
         return self._rec is not None and (self._yunet is not None or self._haar is not None)
 
     def _frontal_faces(self, gray):
-        """Use the same frontal detector for preview and the saved camera frame."""
+        """Fast frontal face detection on a compact <=360px grayscale frame."""
         cv2, _ = _import_cv2_np()
-        faces = self._haar.detectMultiScale(gray, 1.1, 4, minSize=(40, 40))
+        h, w = gray.shape[:2]
+        scale = min(1.0, 360.0 / max(w, h))
+        small = cv2.resize(gray, (max(1, int(w * scale)), max(1, int(h * scale))),
+                           interpolation=cv2.INTER_AREA) if scale < 1.0 else gray
+        min_px = max(28, int(40 * scale))
+        faces = self._haar.detectMultiScale(small, 1.18, 4, minSize=(min_px, min_px))
         if not len(faces):
-            faces = self._haar.detectMultiScale(cv2.equalizeHist(gray), 1.1, 4, minSize=(40, 40))
-        return faces
+            faces = self._haar.detectMultiScale(cv2.equalizeHist(small), 1.18, 4, minSize=(min_px, min_px))
+        if not len(faces) or scale >= 1.0:
+            return faces
+        return [[int(x / scale), int(y / scale), int(bw / scale), int(bh / scale)] for x, y, bw, bh in faces]
 
     def enrollment_hint(self, img):
         """A frontal detection is sufficient even when glasses obscure the eyes."""
-        if self._haar is None:
+        if self._haar is None and self._yunet is None:
             return "正脸检测组件暂不可用，请检查香橙派的 OpenCV 模型。"
-        cv2, _ = _import_cv2_np()
-        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-        faces = self._frontal_faces(gray)
-        if len(faces) > 1:
+        cv2, np = _import_cv2_np()
+        h, w = img.shape[:2]
+        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img.ndim == 3 else img
+        boxes = []
+        if self._yunet is not None:
+            size = self.YUNET_SIZE
+            scale = min(size / float(w), size / float(h))
+            nw, nh = max(1, int(round(w * scale))), max(1, int(round(h * scale)))
+            canvas = np.zeros((size, size, 3), dtype=np.uint8)
+            canvas[:nh, :nw] = cv2.resize(img, (nw, nh), interpolation=cv2.INTER_LINEAR)
+            _, detected = self._yunet.detect(canvas)
+            if detected is not None and len(detected):
+                boxes = [[int(r[0] / scale), int(r[1] / scale), int(r[2] / scale), int(r[3] / scale)]
+                         for r in detected]
+        elif self._haar is not None:
+            boxes = list(self._frontal_faces(gray))
+        if len(boxes) > 1:
             return "请只留一位录入者在画面内。"
-        if not len(faces):
+        if not len(boxes):
             return "请正对摄像头，把整张脸移到画面中央。"
-        x, y, w, h = map(int, faces[0])
-        if min(w, h) < 72:
+        x, y, bw, bh = map(int, boxes[0])
+        x1, y1 = max(0, x), max(0, y)
+        x2, y2 = min(w, x + bw), min(h, y + bh)
+        if min(x2 - x1, y2 - y1) < 64:
             return "请稍微靠近摄像头。"
-        if x < 3 or y < 3 or x + w > gray.shape[1] - 3 or y + h > gray.shape[0] - 3:
+        if x1 < 3 or y1 < 3 or x2 > w - 3 or y2 > h - 3:
             return "请往画面中央移动，让整张脸进入画面。"
-        face = gray[y:y + h, x:x + w]
+        face = gray[y1:y2, x1:x2]
         if not 38 <= float(face.mean()) <= 235:
             return "请调整光线，避免背光或强光直射。"
         detail = cv2.resize(face, (112, 112))
-        if cv2.Laplacian(detail, cv2.CV_64F).var() < 22:
+        if cv2.Laplacian(detail, cv2.CV_64F).var() < 20:
             return "画面有些模糊，请保持不动，等待摄像头对焦。"
         return ""
 
     def _detect_face(self, img):
-        cv2, _ = _import_cv2_np()
+        cv2, np = _import_cv2_np()
         h, w = img.shape[:2]
         if self._yunet is not None:
-            self._yunet.setInputSize((w, h))
-            _, faces = self._yunet.detect(img)
+            size = self.YUNET_SIZE
+            scale = min(size / float(w), size / float(h))
+            nw, nh = max(1, int(round(w * scale))), max(1, int(round(h * scale)))
+            canvas = np.zeros((size, size, 3), dtype=np.uint8)
+            canvas[:nh, :nw] = cv2.resize(img, (nw, nh), interpolation=cv2.INTER_LINEAR)
+            _, faces = self._yunet.detect(canvas)
             if faces is not None and len(faces):
-                # Pick largest face
-                row = max(faces, key=lambda f: float(f[2] * f[3]))
-                x, y, bw, bh = [int(v) for v in row[:4]]
+                row = max(faces, key=lambda f: float(f[2] * f[3])).copy()
+                row[:14] = row[:14] / scale
+                x, y, bw, bh = [int(round(v)) for v in row[:4]]
                 x1, y1 = max(0, x), max(0, y)
                 x2, y2 = min(w, x + bw), min(h, y + bh)
                 if x2 > x1 and y2 > y1:
@@ -290,7 +324,10 @@ class FaceEngine:
             boxes = self._frontal_faces(gray)
             if boxes is not None and len(boxes):
                 x, y, bw, bh = max(boxes, key=lambda b: int(b[2] * b[3]))
-                return img[y:y + bh, x:x + bw], None
+                x1, y1 = max(0, int(x)), max(0, int(y))
+                x2, y2 = min(w, int(x + bw)), min(h, int(y + bh))
+                if x2 > x1 and y2 > y1:
+                    return img[y1:y2, x1:x2], None
         return None, None
 
     def extract(self, frame_bgr, person_box=None) -> dict:
@@ -298,14 +335,20 @@ class FaceEngine:
             raise RuntimeError("face recognition model not installed (run setup_face.py)")
         if frame_bgr is None or not getattr(frame_bgr, "size", 0):
             raise ValueError("empty image")
+        cv2, _ = _import_cv2_np()
         t0 = time.perf_counter()
+        h, w = frame_bgr.shape[:2]
+        if person_box is None and max(h, w) > 800:
+            s = 800.0 / max(h, w)
+            frame_bgr = cv2.resize(frame_bgr, (max(1, int(w * s)), max(1, int(h * s))),
+                                   interpolation=cv2.INTER_AREA)
         roi, _ = _crop_roi(frame_bgr, person_box)
         face_crop, yunet_row = self._detect_face(roi)
         if face_crop is None and person_box is not None:
             roi = frame_bgr
             face_crop, yunet_row = self._detect_face(frame_bgr)
         if face_crop is None:
-            return {"found": False, "error": "未检测到清晰正脸，请正对香橙派摄像头"}
+            return {"found": False, "error": "未检测到清晰正脸，请正对香橙派摄像头或换一张清晰正面照"}
         if isinstance(self._rec, _OnnxSFace):
             vec = self._rec.embed(face_crop, roi, yunet_row)
         else:

@@ -557,17 +557,48 @@ function studentDetails(){
  return {student_no,name,dorm,college}
 }
 
-async function saveStudent(details, imageB64){
+async function compressPhotoFile(file,maxSide=640,quality=0.82){
+ const url=URL.createObjectURL(file)
+ try{
+  const img=await new Promise((resolve,reject)=>{
+   const el=new Image()
+   el.onload=()=>resolve(el)
+   el.onerror=reject
+   el.src=url
+  })
+  const scale=Math.min(1,maxSide/Math.max(img.naturalWidth||1,img.naturalHeight||1))
+  const w=Math.max(1,Math.round((img.naturalWidth||1)*scale))
+  const h=Math.max(1,Math.round((img.naturalHeight||1)*scale))
+  const canvas=document.createElement('canvas')
+  canvas.width=w;canvas.height=h
+  canvas.getContext('2d').drawImage(img,0,0,w,h)
+  return canvas.toDataURL('image/jpeg',quality)
+ }finally{
+  URL.revokeObjectURL(url)
+ }
+}
+
+function b64ToBytes(b64){
+ const bin=atob(b64)
+ const bytes=new Uint8Array(bin.length)
+ for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i)
+ return bytes
+}
+
+async function saveStudent(details, payload){
+ const t0=performance.now()
  const headers={'Accept':'application/json','Content-Type':'application/json'}
  if(token())headers['X-Admin-Token']=token()
+ const body=typeof payload==='string'?{...details,image_b64:payload}:{...details,...payload}
  const res=await fetch('/admin/api/students',{
-  method:'POST',headers,body:JSON.stringify({...details,image_b64:imageB64})
+  method:'POST',headers,body:JSON.stringify(body)
  })
  if(res.status===403)throw new Error('forbidden')
  if(!res.ok)throw new Error(await res.text()||'录入失败，请重试。')
  const data=await res.json()
+ const ms=Math.round(performance.now()-t0)
  for(const selector of ['#stu-no','#stu-name','#stu-dorm','#stu-college'])$(selector).value=''
- flashStudent(`录入成功：${data.student.name}（${data.student.student_no}），仅保存人脸特征。`)
+ flashStudent(`录入成功：${data.student.name}（${data.student.student_no} · ${ms}ms），仅保存人脸特征。`)
 }
 
 function reportEnrollmentError(err){
@@ -581,7 +612,7 @@ function reportEnrollmentError(err){
 async function enrollStudent(imageB64){
  const details=studentDetails()
  if(!details)return
- flashStudent('正在提取照片人脸特征…')
+ flashStudent(`正在上传压缩照片（约 ${Math.round(imageB64.length*0.75/1024)} KB）并提取人脸特征…`)
  try{
   await saveStudent(details,imageB64)
   await load()
@@ -619,15 +650,17 @@ async function previewEnrollment(){
   while(dialog.open&&!controller.signal.aborted){
    let frame
    try{
-    frame=await call('/admin/api/students/preview',{cache:'no-store',signal:controller.signal})
+    const qs=previousFrame!==null?`?since=${encodeURIComponent(previousFrame)}`:''
+    frame=await call('/admin/api/students/preview'+qs,{cache:'no-store',signal:controller.signal})
     if(!dialog.open||controller.signal.aborted)return
-    if(frame.frame_ts!==previousFrame){
-     const bytes=Uint8Array.from(atob(frame.jpeg),letter=>letter.charCodeAt(0))
-     const bitmap=await createImageBitmap(new Blob([bytes],{type:'image/jpeg'}))
+    if(!frame.unchanged&&frame.jpeg&&frame.frame_ts!==previousFrame){
+     const bitmap=await createImageBitmap(new Blob([b64ToBytes(frame.jpeg)],{type:'image/jpeg'}))
      try{
       if(!dialog.open||controller.signal.aborted)return
-      canvas.width=bitmap.width
-      canvas.height=bitmap.height
+      if(canvas.width!==bitmap.width||canvas.height!==bitmap.height){
+       canvas.width=bitmap.width
+       canvas.height=bitmap.height
+      }
       canvas.getContext('2d').drawImage(bitmap,0,0)
      }finally{bitmap.close()}
      canvas.hidden=false
@@ -654,12 +687,13 @@ async function previewEnrollment(){
     saving=true
     stop.disabled=true
     updateNote('正脸清晰，正在录入…',true)
-    await saveStudent(details,frame.jpeg)
+    const payload=frame.frame_token?{frame_token:frame.frame_token}:{image_b64:frame.jpeg}
+    await saveStudent(details,payload)
     dialog.close()
     await load()
     return
    }
-   await new Promise(resolve=>setTimeout(resolve,300))
+   await new Promise(resolve=>setTimeout(resolve,80))
   }
  }catch(err){
   dialog.close()
@@ -773,13 +807,18 @@ function init(){
  })
  $('#stu-cam').onclick=previewEnrollment
  $('#stu-upload').onclick=()=>$('#stu-photo').click()
- $('#stu-photo').onchange=e=>{
+ $('#stu-photo').onchange=async e=>{
   const file=e.target.files?.[0]
   e.target.value=''
   if(!file)return
-  const reader=new FileReader()
-  reader.onload=()=>enrollStudent(String(reader.result||''))
-  reader.readAsDataURL(file)
+  try{
+   const compressed=await compressPhotoFile(file,640,0.82)
+   await enrollStudent(compressed)
+  }catch{
+   const reader=new FileReader()
+   reader.onload=()=>enrollStudent(String(reader.result||''))
+   reader.readAsDataURL(file)
+  }
  }
  $('#stu-body').addEventListener('click',async e=>{
   if(!e.target.closest('[data-del-stu]'))return

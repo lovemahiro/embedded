@@ -263,6 +263,8 @@ def presence_state():
 
 
 VISION_URL = os.environ.get("ORANGE_HALL_VISION_URL", "http://127.0.0.1:8089").rstrip("/")
+_vision_status_lock = Lock()
+_vision_status_cache = {"at": -1e9, "ok": False, "backend": ""}
 
 
 def vision_request(path, payload=None, timeout=8.0):
@@ -765,14 +767,22 @@ class Handler(BaseHTTPRequestHandler):
 
     def system_status(self):
         pres = presence_state()
-        face_ok, face_backend = False, ""
-        try:
-            code, vinfo = vision_request("/status", timeout=0.8)
-            if code == 200 and isinstance(vinfo, dict):
-                face_ok = bool(vinfo.get("face_available"))
-                face_backend = str(vinfo.get("face_backend") or "")
-        except Exception:
-            pass
+        now = time.monotonic()
+        with _vision_status_lock:
+            cached_fresh = (now - _vision_status_cache["at"]) < 5.0
+            face_ok = _vision_status_cache["ok"]
+            face_backend = _vision_status_cache["backend"]
+        if not cached_fresh:
+            face_ok, face_backend = False, ""
+            try:
+                code, vinfo = vision_request("/status", timeout=0.8)
+                if code == 200 and isinstance(vinfo, dict):
+                    face_ok = bool(vinfo.get("face_available"))
+                    face_backend = str(vinfo.get("face_backend") or "")
+            except Exception:
+                pass
+            with _vision_status_lock:
+                _vision_status_cache.update(at=now, ok=face_ok, backend=face_backend)
         try:
             stu_count = len(admin.student_list())
         except Exception:
@@ -1193,8 +1203,10 @@ class Handler(BaseHTTPRequestHandler):
             if not self.authorized() or (not os.environ.get("ADMIN_TOKEN") and
                                          self.client_address[0] not in ("127.0.0.1", "::1")):
                 return self.reply(403)
+            query = urlsplit(self.path).query
+            target = "/face/preview" + ("?" + query if query else "")
             try:
-                status, preview = vision_request("/face/preview", timeout=2.5)
+                status, preview = vision_request(target, timeout=2.5)
             except (OSError, ValueError, http.client.HTTPException):
                 return self.reply(503, data="正在等待香橙派摄像头服务…".encode())
             if status != 200:
@@ -1279,7 +1291,11 @@ class Handler(BaseHTTPRequestHandler):
             payload = self.read_json(4 * 1024 * 1024)
             if payload is None:
                 return self.reply(400)
-            req_body = {"image_b64": payload["image_b64"]} if payload.get("image_b64") else {}
+            req_body = {}
+            if payload.get("frame_token"):
+                req_body["frame_token"] = str(payload["frame_token"])[:32]
+            if payload.get("image_b64"):
+                req_body["image_b64"] = payload["image_b64"]
             try:
                 status, res = vision_request("/face/embed", req_body, timeout=12.0)
             except Exception:

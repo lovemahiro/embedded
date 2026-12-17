@@ -254,22 +254,30 @@ class Desk(unittest.TestCase):
             self.assertGreaterEqual(visits["today"], 1)
             self.assertGreaterEqual(visits["avg_duration"], 1)
 
-        # 2. Enroll test student via mocked Ascend NPU + SFace vision IPC
+        # 2. Preview forwards ?since= and enroll forwards zero-upload frame_token
+        with patch.object(server, "vision_request", return_value=(200, {"unchanged": True, "frame_ts": 12.5})) as mock_v:
+            with urlopen(self.url + "/admin/api/students/preview?since=12.5", timeout=5) as res:
+                prev = json.load(res)
+            self.assertTrue(prev["unchanged"])
+            self.assertEqual(mock_v.call_args.args[0], "/face/preview?since=12.5")
+
         vec_a = [1.0 if i == 0 else 0.0 for i in range(128)]
         vec_b = [1.0 if i == 1 else 0.0 for i in range(128)]
         enroll_resp = (200, {"found": True, "embedding": vec_a, "backend": "npu+sface-onnx", "npu_ms": 44.5, "face_ms": 18.2})
-        with patch.object(server, "vision_request", return_value=enroll_resp):
+        with patch.object(server, "vision_request", return_value=enroll_resp) as mock_v:
             req = Request(
                 self.url + "/admin/api/students",
                 json.dumps({
                     "student_no": "20230001", "name": "测试同学A",
-                    "dorm": "智园3号楼502室", "college": "计算机与人工智能学院"
+                    "dorm": "智园3号楼502室", "college": "计算机与人工智能学院",
+                    "frame_token": "deadbeef12345678",
                 }).encode(),
                 {"Content-Type": "application/json"},
             )
             with urlopen(req, timeout=5) as res:
                 created = json.load(res)
             self.assertTrue(created["ok"])
+            self.assertEqual(mock_v.call_args.args[1], {"frame_token": "deadbeef12345678"})
             sid = created["student"]["id"]
 
         # List hides raw embedding

@@ -37,11 +37,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import secrets
 import signal
 import sys
 import threading
 import time
 from typing import Protocol
+from urllib.parse import parse_qs, urlsplit
 import urllib.request
 
 # Read by OpenCV while the library loads, so it must be set before the import.
@@ -88,6 +90,9 @@ STOP = threading.Event()
 _NOTES: set[str] = set()
 _LIVE_LOCK = threading.Lock()
 _LIVE: dict = {"frame": None, "boxes": [], "count": 0, "npu_ms": 0.0, "backend": "", "ts": 0.0}
+_PREVIEW_UNTIL = 0.0
+_READY_LOCK = threading.Lock()
+_READY_FRAME: dict = {"token": "", "frame": None, "ts": 0.0}
 _FACE_LOCK = threading.Lock()
 _FACE_ENGINE = None
 
@@ -388,7 +393,8 @@ def capture(source):
                 continue
             cap.set(cv2.CAP_PROP_FRAME_WIDTH, FRAME_WIDTH)
             cap.set(cv2.CAP_PROP_FRAME_HEIGHT, FRAME_HEIGHT)
-            cap.set(cv2.CAP_PROP_FPS, 5)
+            cap.set(cv2.CAP_PROP_FPS, 15)
+            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
             if grab(cap) is None:            # opens but never delivers: try next
                 cap.release()
                 continue
@@ -398,9 +404,11 @@ def capture(source):
     return None
 
 
-def grab(cap):
-    """Read one frame, or None when the sensor delivers nothing."""
+def grab(cap, drain: bool = True):
+    """Read the freshest frame (optionally draining 1 buffered V4L2 frame)."""
     try:
+        if drain:
+            cap.grab()
         ok, frame = cap.read()
     except cv2.error as ex:
         note("read", ex)
@@ -425,22 +433,28 @@ def sample_once(source):
         cap.release()
 
 
-def _get_face_engine(backend_name: str):
+def _get_face_engine(backend_name: str, shared_ctx=None):
     global _FACE_ENGINE
     if face_rec is None:
         return None
     with _FACE_LOCK:
         if _FACE_ENGINE is None:
             try:
-                _FACE_ENGINE = face_rec.FaceEngine(share_acl_context=(backend_name == BACKEND_NPU))
+                _FACE_ENGINE = face_rec.FaceEngine(
+                    share_acl_context=(backend_name == BACKEND_NPU),
+                    shared_ctx=shared_ctx,
+                )
             except Exception as ex:
                 note("face_init", ex)
                 return None
         return _FACE_ENGINE if _FACE_ENGINE.available() else None
 
 
-def _start_vision_server(backend_name: str):
+def _start_vision_server(backend_name: str, shared_ctx=None):
     """Local-only IPC server so server.py can request face embeddings without /dev/video0 conflict."""
+    # Pre-warm the face engine on boot so the first enrollment/identify click is instant.
+    threading.Thread(target=lambda: _get_face_engine(backend_name, shared_ctx), daemon=True).start()
+
     class VisionHandler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
@@ -454,11 +468,13 @@ def _start_vision_server(backend_name: str):
             self.wfile.write(raw)
 
         def do_GET(self):
-            if self.path == "/face/preview":
-                return self.preview()
-            if self.path != "/status":
+            parts = urlsplit(self.path)
+            if parts.path == "/face/preview":
+                since = (parse_qs(parts.query).get("since") or [""])[0]
+                return self.preview(since)
+            if parts.path != "/status":
                 return self._json(404, {"error": "not found"})
-            eng = _get_face_engine(backend_name)
+            eng = _get_face_engine(backend_name, shared_ctx)
             with _LIVE_LOCK:
                 live = dict(count=_LIVE["count"], npu_ms=round(_LIVE["npu_ms"], 1),
                             has_frame=_LIVE["frame"] is not None, ts=_LIVE["ts"])
@@ -469,31 +485,43 @@ def _start_vision_server(backend_name: str):
                 **live,
             })
 
-        def preview(self):
+        def preview(self, since: str = ""):
+            global _PREVIEW_UNTIL
+            _PREVIEW_UNTIL = time.time() + 3.0
             with _LIVE_LOCK:
                 frame = _LIVE["frame"]
                 ts = _LIVE["ts"]
             if frame is None or time.time() - ts > 3.0:
                 return self._json(503, {"error": "正在等待香橙派摄像头画面…"})
-            height, width = frame.shape[:2]
-            scale = min(1.0, 720 / max(width, height))
-            if scale < 1:
-                frame = cv2.resize(frame, (int(width * scale), int(height * scale)),
-                                   interpolation=cv2.INTER_AREA)
-            ok, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 83])
-            if not ok:
-                return self._json(503, {"error": "摄像头画面暂时无法显示。"})
-            # Judge the same JPEG that the browser sends back for enrollment.
-            eng = _get_face_engine(backend_name)
+            # Skip re-encoding & sending ~18KB when no newer camera frame arrived yet.
+            if since:
+                try:
+                    if abs(float(since) - ts) < 1e-4:
+                        return self._json(200, {"unchanged": True, "frame_ts": ts})
+                except ValueError:
+                    pass
+            eng = _get_face_engine(backend_name, shared_ctx)
             if eng is None:
                 hint = "人脸录入模型尚未就绪。"
             else:
-                preview = cv2.imdecode(jpeg, cv2.IMREAD_COLOR)
                 with _FACE_LOCK:
-                    hint = eng.enrollment_hint(preview)
+                    hint = eng.enrollment_hint(frame)
+            frame_token = ""
+            if not hint:
+                frame_token = secrets.token_hex(8)
+                with _READY_LOCK:
+                    _READY_FRAME.update(token=frame_token, frame=frame.copy(), ts=time.time())
+            height, width = frame.shape[:2]
+            scale = min(1.0, 480.0 / max(width, height))
+            small = (cv2.resize(frame, (max(1, int(width * scale)), max(1, int(height * scale))),
+                                interpolation=cv2.INTER_AREA) if scale < 1.0 else frame)
+            ok, jpeg = cv2.imencode(".jpg", small, [int(cv2.IMWRITE_JPEG_QUALITY), 68])
+            if not ok:
+                return self._json(503, {"error": "摄像头画面暂时无法显示。"})
             return self._json(200, {
                 "jpeg": base64.b64encode(jpeg.tobytes()).decode("ascii"),
                 "frame_ts": ts, "ready": not hint, "hint": hint,
+                "frame_token": frame_token,
             })
 
         def do_POST(self):
@@ -504,9 +532,22 @@ def _start_vision_server(backend_name: str):
                 body = json.loads(self.rfile.read(size).decode("utf-8")) if 0 < size <= 4 * 1024 * 1024 else {}
             except Exception:
                 return self._json(400, {"found": False, "error": "请求数据格式错误"})
-            eng = _get_face_engine(backend_name)
+            eng = _get_face_engine(backend_name, shared_ctx)
             if eng is None:
                 return self._json(503, {"found": False, "error": "人脸识别模型未安装，请在香橙派运行 python3 setup_face.py"})
+            # Fast zero-upload path: reuse the exact high-res ready frame cached during preview!
+            if isinstance(body, dict) and body.get("frame_token"):
+                tok = str(body["frame_token"])
+                with _READY_LOCK:
+                    cached = (_READY_FRAME["frame"].copy()
+                              if _READY_FRAME["token"] == tok and (time.time() - _READY_FRAME["ts"]) < 10.0
+                              else None)
+                if cached is not None:
+                    with _FACE_LOCK:
+                        res = eng.extract(cached)
+                    if res.get("found"):
+                        res["backend"] = f"{backend_name}+{res.get('backend', '')}"
+                    return self._json(200, res)
             if isinstance(body, dict) and body.get("image_b64"):
                 try:
                     raw = base64.b64decode(str(body["image_b64"]).split(",")[-1])
@@ -559,9 +600,11 @@ def watch(source, detector: Counter, publisher: Publisher) -> int:
             continue
         clear("camera")
         try:
+            ticks = 0
             while not STOP.is_set():
                 started = time.monotonic()
-                frame = grab(cap)
+                in_preview = time.time() < _PREVIEW_UNTIL
+                frame = grab(cap, drain=not in_preview)
                 if frame is None:
                     note("read")
                     with _LIVE_LOCK:
@@ -569,22 +612,31 @@ def watch(source, detector: Counter, publisher: Publisher) -> int:
                     publisher.observe(0, available=False)
                     break                    # release and reopen after a pause
                 clear("read")
-                try:
-                    if hasattr(detector, "detect_boxes"):
-                        count, boxes, npu_ms = detector.detect_boxes(frame)
-                    else:
-                        count, boxes, npu_ms = detector.count(frame), [], 0.0
-                except cv2.error as ex:
-                    note("detect", ex)       # a broken frame is not "nobody"
-                except Exception as ex:      # noqa: BLE001 - never lose the sensor
-                    note("detect", ex)
-                else:
+                ticks += 1
+                # During active enrollment preview, boost camera refresh to ~11 FPS while
+                # keeping Ascend NPU person-counting at its normal ~2 Hz cadence.
+                if in_preview and ticks % 5 != 1:
                     with _LIVE_LOCK:
-                        _LIVE.update(frame=frame, boxes=boxes, count=count,
-                                     npu_ms=npu_ms, backend=publisher.backend or "",
-                                     ts=time.time())
-                    publisher.observe(count)
-                STOP.wait(max(0.05, SAMPLE_SECONDS - (time.monotonic() - started)))
+                        _LIVE["frame"] = frame
+                        _LIVE["ts"] = time.time()
+                else:
+                    try:
+                        if hasattr(detector, "detect_boxes"):
+                            count, boxes, npu_ms = detector.detect_boxes(frame)
+                        else:
+                            count, boxes, npu_ms = detector.count(frame), [], 0.0
+                    except cv2.error as ex:
+                        note("detect", ex)       # a broken frame is not "nobody"
+                    except Exception as ex:      # noqa: BLE001 - never lose the sensor
+                        note("detect", ex)
+                    else:
+                        with _LIVE_LOCK:
+                            _LIVE.update(frame=frame, boxes=boxes, count=count,
+                                         npu_ms=npu_ms, backend=publisher.backend or "",
+                                         ts=time.time())
+                        publisher.observe(count)
+                interval = 0.085 if in_preview else SAMPLE_SECONDS
+                STOP.wait(max(0.02, interval - (time.monotonic() - started)))
         finally:
             cap.release()
         if STOP.is_set():
@@ -651,7 +703,8 @@ def main(argv=None) -> int:
 
         for signum in (signal.SIGTERM, signal.SIGINT):
             signal.signal(signum, stop)
-        vision_srv = _start_vision_server(backend)
+        shared_ctx = getattr(getattr(detector, "detector", None), "_ctx", None)
+        vision_srv = _start_vision_server(backend, shared_ctx)
         print("presence watching", args.source, flush=True)
         code = watch(source, detector, publisher)
         print("presence stopped", flush=True)
