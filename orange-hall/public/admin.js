@@ -965,13 +965,43 @@ function init(){
   const row=event.target.closest('tr[data-id]')
   if(row){event.preventDefault();saveRow(row)}
  })
- $('#auth-save').onclick=()=>{
-  sessionStorage.setItem(TOKEN_KEY,$('#auth-input').value)
-  $('#auth-input').value=''
-  load()
+ $('#auth-save').onclick=async()=>{
+  const username=($('#auth-user')?.value||'admin').trim()
+  const password=$('#auth-input').value
+  const btn=$('#auth-save')
+  btn.disabled=true
+  $('#auth-note').textContent='正在验证管理员身份…'
+  try{
+   const res=await fetch('/admin/api/login',{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({username,password})
+   })
+   if(!res.ok){
+    $('#auth-note').textContent=await res.text()||'管理员账号或密码不正确。'
+    $('#auth-input').value=''
+    $('#auth-input').focus()
+    return
+   }
+   const body=await res.json()
+   if(body.token)sessionStorage.setItem(TOKEN_KEY,body.token)
+   else sessionStorage.removeItem(TOKEN_KEY)
+   $('#auth-input').value=''
+   load()
+  }catch{
+   $('#auth-note').textContent='网络异常，请重试。'
+  }finally{
+   btn.disabled=false
+  }
+ }
+ if($('#admin-logout'))$('#admin-logout').onclick=()=>{
+  sessionStorage.removeItem(TOKEN_KEY)
+  location.href='/'
  }
  $('#auth-input').addEventListener('keydown',event=>{
   if(event.key==='Enter')$('#auth-save').click()
+ })
+ if($('#auth-user'))$('#auth-user').addEventListener('keydown',event=>{
+  if(event.key==='Enter')$('#auth-input').focus()
  })
  $$('header nav button').forEach(button=>{
   button.onclick=()=>{

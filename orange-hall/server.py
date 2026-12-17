@@ -1358,6 +1358,22 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path).path
+        if path == "/admin/api/login":
+            payload = self.read_json(1024)
+            if payload is None:
+                return self.reply(400)
+            username = str(payload.get("username") or "").strip()
+            password = str(payload.get("password") or "")
+            expected_user = os.environ.get("ADMIN_USER", "admin").strip() or "admin"
+            expected_pass = os.environ.get("ADMIN_TOKEN") or ""
+            user_ok = hmac.compare_digest(username.encode("utf-8"), expected_user.encode("utf-8"))
+            if expected_pass:
+                pass_ok = hmac.compare_digest(password.encode("utf-8"), expected_pass.encode("utf-8"))
+            else:
+                pass_ok = password in ("", "admin")
+            if not (user_ok and pass_ok):
+                return self.reply(403, data="管理员账号或密码不正确".encode())
+            return self.send_json({"ok": True, "user": expected_user, "token": expected_pass})
         if path == "/presence/visit":
             if self.client_address[0] != "127.0.0.1":
                 return self.reply(403)

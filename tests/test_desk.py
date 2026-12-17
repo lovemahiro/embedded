@@ -7,6 +7,7 @@ import tempfile
 import threading
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import urlopen, Request
 
@@ -426,6 +427,26 @@ class Desk(unittest.TestCase):
                     reident = json.load(res)
                 self.assertTrue(reident["matched"])
                 self.assertEqual(reident["student"]["dorm"], "智园5号楼308室")
+
+            # Admin account/password login endpoint (hidden ops gesture)
+            ok_login = Request(
+                self.url + "/admin/api/login",
+                json.dumps({"username": "admin", "password": "test"}).encode(),
+                {"Content-Type": "application/json"},
+            )
+            with urlopen(ok_login, timeout=5) as res:
+                logged = json.load(res)
+            self.assertTrue(logged["ok"])
+            self.assertEqual(logged["token"], "test")
+            bad_login = Request(
+                self.url + "/admin/api/login",
+                json.dumps({"username": "admin", "password": "wrong"}).encode(),
+                {"Content-Type": "application/json"},
+            )
+            with self.assertRaises(HTTPError) as err_ctx:
+                urlopen(bad_login, timeout=5)
+            self.assertEqual(err_ctx.exception.code, 403)
+            err_ctx.exception.close()
 
             # Export tickets CSV (UTF-8 BOM)
             csv_req = Request(self.url + "/admin/api/tickets/export", headers={"X-Admin-Token": "test"})

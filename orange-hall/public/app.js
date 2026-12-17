@@ -583,6 +583,72 @@ async function init(){
  $('#closeQr').onclick=()=>$('#qrDialog').close()
  $('#closeOffices').onclick=()=>$('#officeDialog').close()
  $('#closeOfficesTop').onclick=()=>$('#officeDialog').close()
+ // Implicit Kiosk Ops Gesture: 5 rapid taps within 2.5s on the top-left brand logo
+ // (no visible admin button on student screen) opens the administrator account/password login.
+ {
+   const brand=$('header .brand')
+   const dlg=$('#adminLoginDialog')
+   const form=$('#adminLoginForm')
+   const userEl=$('#adminUser')
+   const passEl=$('#adminPass')
+   const noteEl=$('#adminLoginNote')
+   const submitBtn=$('#adminLoginSubmit')
+   const openAdminLogin=()=>{
+     if(!dlg||dlg.open)return
+     stopSpeech();cancelMic()
+     noteEl.textContent=''
+     if(!userEl.value.trim())userEl.value='admin'
+     passEl.value=''
+     dlg.showModal()
+     setTimeout(()=>passEl.focus(),40)
+   }
+   let taps=[],pressTimer=0
+   if(brand){
+     brand.addEventListener('click',()=>{
+       const now=Date.now()
+       taps=taps.filter(t=>now-t<2500)
+       taps.push(now)
+       if(taps.length>=5){taps=[];openAdminLogin()}
+     })
+     brand.addEventListener('pointerdown',()=>{
+       clearTimeout(pressTimer)
+       pressTimer=setTimeout(()=>{taps=[];openAdminLogin()},2600)
+     })
+     for(const ev of ['pointerup','pointerleave','pointercancel']){
+       brand.addEventListener(ev,()=>clearTimeout(pressTimer))
+     }
+   }
+   if($('#adminLoginCancel'))$('#adminLoginCancel').onclick=()=>dlg?.close()
+   if(form)form.onsubmit=async e=>{
+     e.preventDefault()
+     const username=userEl.value.trim()
+     const password=passEl.value
+     if(!username){noteEl.textContent='请输入管理员账号。';userEl.focus();return}
+     submitBtn.disabled=true
+     noteEl.textContent='正在验证管理员身份…'
+     try{
+       const res=await fetch('/admin/api/login',{
+         method:'POST',headers:{'Content-Type':'application/json'},
+         body:JSON.stringify({username,password})
+       })
+       if(!res.ok){
+         noteEl.textContent=await res.text()||'管理员账号或密码不正确'
+         passEl.value=''
+         passEl.focus()
+         return
+       }
+       const body=await res.json()
+       if(body.token)sessionStorage.setItem('hall-admin-token',body.token)
+       else sessionStorage.removeItem('hall-admin-token')
+       dlg.close()
+       location.href='admin.html'
+     }catch{
+       noteEl.textContent='网络异常，无法连接服务端，请重试。'
+     }finally{
+       submitBtn.disabled=false
+     }
+   }
+ }
  fetch('offices',{cache:'no-store'}).then(r=>r.ok?r.json():fetch('offices.json').then(x=>x.ok?x.json():null)).then(doc=>{
    for(const o of (doc?.offices||[])){
      if(!o?.building_key)continue
@@ -719,13 +785,13 @@ async function init(){
    }
  })
  document.addEventListener('keydown',e=>{
-   if(e.key==='Escape'&&!$('#sources').open&&!$('#qrDialog').open&&!$('#officeDialog').open&&!$('#faceScanDialog')?.open)openMap(false)
+   if(e.key==='Escape'&&!$('#sources').open&&!$('#qrDialog').open&&!$('#officeDialog').open&&!$('#faceScanDialog')?.open&&!$('#adminLoginDialog')?.open)openMap(false)
  })
  for(const type of ['pointerdown','keydown','input','wheel','touchmove'])document.addEventListener(type,()=>idle=Date.now(),{passive:true})
  $('#stay').onclick=()=>{$('#prompt').close();idle=Date.now()}
  $('#leave').onclick=reset
  setInterval(()=>{
-   if(!active&&!input.value&&!currentPoint&&!faceSession()&&area==='jh'&&!$('#sources').open&&!$('#qrDialog').open&&!$('#officeDialog').open&&!$('#faceScanDialog')?.open&&tab==='home'&&!auto&&!map.classList.contains('big'))return
+   if(!active&&!input.value&&!currentPoint&&!faceSession()&&area==='jh'&&!$('#sources').open&&!$('#qrDialog').open&&!$('#officeDialog').open&&!$('#faceScanDialog')?.open&&!$('#adminLoginDialog')?.open&&tab==='home'&&!auto&&!map.classList.contains('big'))return
    if(Date.now()-idle>120000)reset()
    else if(Date.now()-idle>105000&&!$('#prompt').open)$('#prompt').showModal()
  },1000)

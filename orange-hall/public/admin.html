@@ -22,7 +22,7 @@
     <button data-jump="kb">知识库</button>
     <button data-jump="recent">最近交互</button>
   </nav>
-  <div class="tools"><a class="tools-link" href="/"><i data-icon="back"></i>返回前台</a><button id="refresh" aria-label="刷新数据" title="刷新数据"><i data-icon="refresh"></i></button></div>
+  <div class="tools"><a class="tools-link" href="/"><i data-icon="back"></i>返回前台</a><button id="admin-logout" class="small" type="button" title="退出管理员登录并返回前台">退出登录</button><button id="refresh" aria-label="刷新数据" title="刷新数据"><i data-icon="refresh"></i></button></div>
 </header>
 <main class="board">
   <section id="summary" class="panel" aria-label="概览">
@@ -191,10 +191,11 @@
 <footer><span><i data-icon="info"></i>课程演示 · 数据仅保存在本机</span><a class="tools-link" href="/">回到前台咨询</a></footer>
 <div id="auth" hidden>
   <div class="authbox">
-    <h2>后台访问口令</h2>
-    <p id="auth-note">服务端设置了 ADMIN_TOKEN，请先输入口令。</p>
-    <input id="auth-input" type="password" autocomplete="off" aria-label="后台访问口令">
-    <button id="auth-save" class="primary">进入后台</button>
+    <h2>管理员登录</h2>
+    <p id="auth-note">请输入管理员账号与密码以访问运营看板。</p>
+    <input id="auth-user" autocomplete="username" placeholder="管理员账号（默认 admin）" value="admin" aria-label="管理员账号">
+    <input id="auth-input" type="password" autocomplete="current-password" placeholder="管理员密码" aria-label="管理员密码">
+    <button id="auth-save" class="primary">登录进入后台</button>
   </div>
 </div>
 <script type="module" src="admin.js"></script>

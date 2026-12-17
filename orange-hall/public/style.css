@@ -638,6 +638,22 @@ body.doing #map{display:none}
 .face-scan-ops{display:flex;justify-content:center}
 #faceScanNow{min-height:42px;padding:0 22px;border-radius:12px;background:#146456;color:#fff;font-size:.9rem;font-weight:650}
 #faceScanNow:disabled{opacity:.55}
+header .brand{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.admin-login-dlg{margin:auto;width:min(92vw,24rem);padding:20px 22px 22px;border:none;border-radius:18px;box-shadow:0 18px 48px #0a1f3640}
+.admin-login-dlg::backdrop{background:#0b1c2e78;backdrop-filter:blur(3px)}
+.admin-login-dlg:not([open]){display:none}
+.admin-login-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.admin-login-head h2{margin:0;font-size:1.12rem}
+.admin-login-head button{min-height:34px;padding:0 12px;border-radius:9px;background:#eef3f9;color:#415673;font-size:.84rem;font-weight:600}
+.admin-login-sub{margin:6px 0 12px;font-size:.84rem;color:var(--muted);line-height:1.5}
+.admin-login-dlg label{display:block;font-size:.86rem;font-weight:600;color:#2b3e55;margin-top:10px}
+.admin-login-dlg input{display:block;width:100%;margin-top:5px;padding:10px 12px;min-height:44px;border:1px solid #bdcde1;border-radius:11px;font:inherit;font-weight:400;background:#fff;color:inherit}
+.admin-login-dlg input:focus{outline:2px solid var(--orange)}
+.admin-login-note{min-height:1.3em;margin:10px 0 0;font-size:.84rem;color:#b43f09}
+.admin-login-ops{margin-top:12px}
+#adminLoginSubmit{width:100%;min-height:46px;border-radius:12px;background:#146456;color:#fff;font-size:.94rem;font-weight:650}
+#adminLoginSubmit:hover{background:#0e4f43;color:#fff}
+#adminLoginSubmit:disabled{opacity:.55}
 @media(max-width:800px){
  .pres-pill,.face-pill{height:30px;padding:0 8px;font-size:12px}
  .pickup-pass{flex-direction:column;align-items:stretch}

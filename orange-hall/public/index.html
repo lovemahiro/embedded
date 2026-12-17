@@ -102,6 +102,21 @@
     <button id="faceScanNow" type="button">立即识别</button>
   </div>
 </dialog>
+<dialog id="adminLoginDialog" class="admin-login-dlg" aria-labelledby="adminLoginTitle">
+  <form id="adminLoginForm" method="dialog">
+    <div class="admin-login-head">
+      <h2 id="adminLoginTitle">运维管理登录</h2>
+      <button id="adminLoginCancel" type="button">取消</button>
+    </div>
+    <p class="admin-login-sub">仅限大厅运维人员使用。验证通过后将进入运营看板。</p>
+    <label>管理员账号<input id="adminUser" autocomplete="username" placeholder="请输入管理员账号（默认 admin）" maxlength="32" required></label>
+    <label>管理员密码<input id="adminPass" type="password" autocomplete="current-password" placeholder="请输入管理员密码" maxlength="64"></label>
+    <p id="adminLoginNote" class="admin-login-note" role="status"></p>
+    <div class="admin-login-ops">
+      <button id="adminLoginSubmit" type="submit">登录后台</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="prompt"><h2>还需要帮助吗？</h2><p>为保护隐私，即将清空本次咨询记录。</p><button id="stay">继续咨询</button><button id="leave">结束咨询</button></dialog>
 <script type="application/json" id="catalog">{}</script>
 <script type="module" src="app.js"></script>
