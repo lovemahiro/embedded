@@ -240,6 +240,67 @@ class Desk(unittest.TestCase):
             self.assertIn("system", stats)
             self.assertEqual(stats["system"]["offices"], 20)
 
+    def test_visits_and_face_student_autofill(self):
+        # 1. Anonymous footfall visit recording
+        req = Request(
+            self.url + "/presence/visit",
+            json.dumps({"peak_count": 2, "duration_sec": 35}).encode(),
+            {"Content-Type": "application/json"},
+        )
+        with urlopen(req, timeout=5) as res:
+            self.assertTrue(json.load(res)["ok"])
+        with urlopen(self.url + "/admin/api/stats", timeout=5) as res:
+            visits = json.load(res)["visits"]
+            self.assertGreaterEqual(visits["today"], 1)
+            self.assertGreaterEqual(visits["avg_duration"], 1)
+
+        # 2. Enroll test student via mocked Ascend NPU + SFace vision IPC
+        vec_a = [1.0 if i == 0 else 0.0 for i in range(128)]
+        vec_b = [1.0 if i == 1 else 0.0 for i in range(128)]
+        enroll_resp = (200, {"found": True, "embedding": vec_a, "backend": "npu+sface-onnx", "npu_ms": 44.5, "face_ms": 18.2})
+        with patch.object(server, "vision_request", return_value=enroll_resp):
+            req = Request(
+                self.url + "/admin/api/students",
+                json.dumps({
+                    "student_no": "20230001", "name": "测试同学A",
+                    "dorm": "智园3号楼502室", "college": "计算机与人工智能学院"
+                }).encode(),
+                {"Content-Type": "application/json"},
+            )
+            with urlopen(req, timeout=5) as res:
+                created = json.load(res)
+            self.assertTrue(created["ok"])
+            sid = created["student"]["id"]
+
+        # List hides raw embedding
+        with urlopen(self.url + "/admin/api/students", timeout=5) as res:
+            items = json.load(res)["items"]
+            self.assertEqual(len(items), 1)
+            self.assertNotIn("embedding", items[0])
+
+        # 3. Live /face/identify matches enrolled student & returns dorm for form auto-fill
+        with patch.object(server, "vision_request", return_value=enroll_resp):
+            req = Request(self.url + "/face/identify", b"{}", {"Content-Type": "application/json"})
+            with urlopen(req, timeout=5) as res:
+                ident = json.load(res)
+            self.assertTrue(ident["matched"])
+            self.assertEqual(ident["student"]["name"], "测试同学A")
+            self.assertEqual(ident["student"]["dorm"], "智园3号楼502室")
+            self.assertGreaterEqual(ident["similarity"], 0.99)
+
+        # Unmatched orthogonal face returns matched=False cleanly
+        miss_resp = (200, {"found": True, "embedding": vec_b, "backend": "npu+sface-onnx", "npu_ms": 43.0, "face_ms": 17.0})
+        with patch.object(server, "vision_request", return_value=miss_resp):
+            req = Request(self.url + "/face/identify", b"{}", {"Content-Type": "application/json"})
+            with urlopen(req, timeout=5) as res:
+                ident = json.load(res)
+            self.assertFalse(ident["matched"])
+            self.assertTrue(ident["found"])
+
+        # 4. Cleanup test student
+        with urlopen(Request(self.url + f"/admin/api/students/{sid}", method="DELETE"), timeout=5) as res:
+            self.assertTrue(json.load(res)["ok"])
+
 
 if __name__=="__main__":
     unittest.main()

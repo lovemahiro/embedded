@@ -97,13 +97,14 @@ export async function openTicket(root,kind,first,notice,hideComposer){
  <button id="readPrompt">${icon('sound')}<span>朗读</span></button></div>
  <p id="next" role="status"></p><p id="heard">试着说「${examples[kinds.indexOf(kind)]}」</p>
  <details id="conversation" hidden><summary>本次对话</summary><ol id="turns"></ol></details></div>
+ <div class="facebar"><button type="button" id="faceFill" class="face-btn">${icon('face')}<span>刷脸自动填表（昇腾 NPU）</span></button><span id="faceStatus" role="status"></span></div>
  ${lost?'<details id="lostList"><summary>查看招领公告，申请认领</summary><input id="keyword" placeholder="搜索物品或地点" autocomplete="off"><div id="found"></div></details>':''}
  <div class="casegrid">${keys.map(k=>`<label>${title(k)}${choices[k]?`<select name="${k}">${selectOptions(choices[k])}</select>`:`<input name="${k}" autocomplete="off" maxlength="${['物品','地点','宿舍位置'].includes(k)?32:120}">`}</label>`).join('')}</div>
  <p class="caution">仅在本系统内登记，不会提交给学校。请勿填写真实个人信息。${lost?'招领受理后公开物品和地点，特征仅供核验。':book?'仅开放未来七天工作日整点，每项服务每时段一人。':''}</p>
  <div class="casebar">${button('确认提交','create')}</div>`
  const field=k=>$('[name="'+k+'"]')
  const values=()=>Object.fromEntries(keys.map(k=>[k,field(k).value.trim()]))
- let ref
+ let ref,faceTag=''
  function slots(){
   const time=field('预约时间'),old=time.value
   time.innerHTML=selectOptions(opts.slots.filter(s=>!opts.busy.includes(field('办理窗口').value.split(' ')[0]+'|'+s)))
@@ -111,6 +112,43 @@ export async function openTicket(root,kind,first,notice,hideComposer){
  }
  if(book){slots();field('办理窗口').onchange=slots}
  const dialogue=attachDialogue({root,kind,options:opts,field,values,slots,notice})
+ $('#faceFill').onclick=async e=>{
+  const btn=e.currentTarget,status=$('#faceStatus')
+  btn.disabled=true
+  status.className=''
+  status.textContent='请正对香橙派摄像头，正在通过昇腾 NPU 识别…'
+  try{
+   const r=await fetch('/face/identify',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
+   const res=await r.json()
+   if(!root.isConnected)return
+   if(!res.matched){
+    status.className='face-warn'
+    status.textContent=res.message||'未识别到已录入测试学生'
+    return
+   }
+   const stu=res.student
+   const pct=Math.round((res.similarity||0)*100)
+   const timing=res.npu_ms?` · NPU ${res.npu_ms}ms`:''
+   faceTag=`${stu.name}（${stu.student_no}${stu.college?' · '+stu.college:''}）`
+   let filledNote='已绑定申请人身份核验'
+   if(kind==='宿舍报修'&&stu.dorm){
+    field('宿舍位置').value=stu.dorm
+    field('宿舍位置').classList.add('autofilled')
+    filledNote=`已自动填入宿舍「${stu.dorm}」`
+   }else if(kind==='失物招领'&&stu.dorm&&!field('地点').value.trim()){
+    field('地点').value=stu.dorm
+    field('地点').classList.add('autofilled')
+    filledNote=`已预填地点「${stu.dorm}」（可修改）`
+   }
+   status.className='face-ok'
+   status.textContent=`已识别：${stu.name}（${stu.student_no} · 相似度 ${pct}%${timing}），${filledNote}`
+   dialogue.show()
+  }catch{
+   if(root.isConnected){status.className='face-warn';status.textContent='人脸识别服务暂不可用，请直接手动或语音填写'}
+  }finally{
+   if(btn.isConnected)btn.disabled=false
+  }
+ }
  if(lost){
   $('#lostList').ontoggle=async()=>{
    if(!$('#lostList')?.open)return
@@ -152,6 +190,7 @@ export async function openTicket(root,kind,first,notice,hideComposer){
   const missing=keys.find(k=>!fields[k])
   if(missing){field(missing).focus();dialogue.show();return}
   if(ref)fields.关联招领单=ref
+  if(faceTag)fields.刷脸核验=faceTag
   try{result(await api('create',{kind,fields,code}),code)}
   catch(err){
    if(book&&root.isConnected){opts=await api('options');slots();dialogue.show()}

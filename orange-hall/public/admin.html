@@ -17,6 +17,7 @@
     <button data-jump="cases">业务办理</button>
     <button data-jump="charts">统计图表</button>
     <button data-jump="flows">办事流程</button>
+    <button data-jump="faces">人脸库</button>
     <button data-jump="offices">办事处</button>
     <button data-jump="kb">知识库</button>
     <button data-jump="recent">最近交互</button>
@@ -26,11 +27,13 @@
 <main class="board">
   <section id="summary" class="panel" aria-label="概览">
     <div class="panelhead"><h2>今日概览</h2><span id="updated" class="stamp"></span></div>
-    <div class="cards">
+    <div class="cards cards6">
       <div class="card" data-k="total"><span>总提问数</span><b id="v-total">—</b></div>
       <div class="card" data-k="today"><span>今日提问</span><b id="v-today">—</b></div>
       <div class="card" data-k="distinct"><span>独立问题数</span><b id="v-distinct">—</b></div>
       <div class="card" data-k="hit"><span>命中率</span><b id="v-hit">—</b></div>
+      <div class="card" data-k="visits"><span>今日到访人次</span><b id="v-visits">—</b></div>
+      <div class="card" data-k="dwell"><span>平均停留</span><b id="v-dwell">—</b></div>
     </div>
     <div id="system-bar" class="sysbar" aria-label="板端硬件与AI引擎状态"></div>
     <p class="hint">咨询统计记录问题文本与命中结果，业务工单另存表单和处理记录，不保存 IP、录音或设备标识。数据保存在香橙派本地 SQLite。</p>
@@ -62,6 +65,31 @@
     <div class="panelhead"><h2>办事流程</h2><span class="stamp">按引导页上报的事件统计，为近似口径</span></div>
     <div id="flow-charts"></div>
     <p class="hint">只记录流程编号、步号与动作，不含身份、地址或设备信息。逐步骤到达数为到达该步的次数（进入、下一步、上一步；不含退出与完成），没有会话 ID，同一个人重走会重复计数。</p>
+  </section>
+  <section id="faces" class="panel" aria-label="测试学生人脸库">
+    <div class="panelhead"><h2>测试学生人脸库（刷脸自动填表）</h2><span id="face-count" class="stamp"></span></div>
+    <div class="newentry">
+      <h3>录入测试学生信息</h3>
+      <div class="newgrid">
+        <label>测试学号<input id="stu-no" autocomplete="off" placeholder="如 20230001" maxlength="32"></label>
+        <label>测试姓名<input id="stu-name" autocomplete="off" placeholder="如 张三（测试）" maxlength="40"></label>
+        <label>宿舍位置（报修自动填）<input id="stu-dorm" autocomplete="off" placeholder="如 智园3号楼502室" maxlength="48"></label>
+        <label>所属学院<input id="stu-college" autocomplete="off" placeholder="如 计算机与人工智能学院" maxlength="60"></label>
+        <input id="stu-photo" type="file" accept="image/*" hidden>
+        <div class="wide faceops">
+          <button id="stu-cam" type="button" class="primary">香橙派摄像头采集录入</button>
+          <button id="stu-upload" type="button" class="small">上传正面照片录入</button>
+        </div>
+        <p id="stu-note" class="note" role="status"></p>
+      </div>
+    </div>
+    <div class="tablewrap">
+      <table class="recenttable">
+        <thead><tr><th>学号</th><th>姓名</th><th>宿舍位置</th><th>学院</th><th>录入时间</th><th>操作</th></tr></thead>
+        <tbody id="stu-body"></tbody>
+      </table>
+    </div>
+    <p class="hint">仅限课堂/答辩演示使用：系统仅在香橙派本地 SQLite 保存 128 维人脸特征向量，不保存原始照片文件，演示结束后可随时删除。</p>
   </section>
   <section id="offices" class="panel" aria-label="楼栋办事处管理">
     <div class="panelhead"><h2>楼栋办事处目录</h2><span id="office-count" class="stamp"></span>

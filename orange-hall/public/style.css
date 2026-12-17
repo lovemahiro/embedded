@@ -550,3 +550,20 @@ body.doing #map{display:none}
 .officenote{margin:0 0 14px;font-size:.78rem;color:var(--muted);line-height:1.5}
 #officeDialog .qractions button{margin:0;padding:10px 16px;font-size:.88rem;font-weight:600;background:#eef3f9;color:#2c435e}
 #officeDialog .qractions #closeOffices{background:#c64512;color:#fff}
+
+/* Header live presence pill, active welcome toast & face auto-fill bar */
+.pres-pill{display:inline-flex;align-items:center;gap:6px;padding:0 11px;height:2.1rem;border-radius:999px;background:#eef3f9;color:#4a5d73;font-size:.82rem;font-weight:650;white-space:nowrap;font-variant-numeric:tabular-nums}
+.pres-pill i{width:8px;height:8px;border-radius:50%;background:#96a5b8;flex-shrink:0}
+.pres-pill.active{background:#e2f6f0;color:#115e51}
+.pres-pill.active i{background:#16b38f;box-shadow:0 0 0 4px #16b38f29}
+#welcome-toast{position:fixed;top:clamp(74px,10.5vh,104px);left:50%;transform:translateX(-50%);z-index:8;max-width:min(92vw,42rem);background:linear-gradient(100deg,#15304b,#1d4567);color:#fff;padding:12px 20px;border-radius:16px;font-size:.92rem;font-weight:600;line-height:1.5;box-shadow:0 12px 32px #10243a38;cursor:pointer;animation:greetIn .35s ease both}
+.facebar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px;padding:10px 14px;border-radius:14px;background:#edf8f4;border:1px solid #bfe3d7}
+.case .face-btn{background:#146456;color:#fff;border-radius:11px;padding:0 14px;min-height:42px;font-size:.88rem;font-weight:650}
+.case .face-btn:hover{background:#0f5044;color:#fff}
+#faceStatus{font-size:.84rem;color:#3d556e;flex:1;min-width:180px;line-height:1.45}
+#faceStatus.face-ok{color:#115e51;font-weight:600}
+#faceStatus.face-warn{color:#a8410c}
+.case input.autofilled{border-color:#18a98a;background:#f3fcf9}
+@media(max-width:800px){
+ .pres-pill{height:30px;padding:0 8px;font-size:12px}
+}

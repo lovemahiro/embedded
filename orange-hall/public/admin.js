@@ -10,7 +10,8 @@ const FONT='12px "Microsoft YaHei","PingFang SC","WenQuanYi Zen Hei",sans-serif'
 
 let entries=[]
 let officeItems=[]
-let snapshot={overview:{},top:[],hourly:[],recent:[],unanswered:[],flows:{flows:[]},system:null}
+let studentItems=[]
+let snapshot={overview:{},top:[],hourly:[],recent:[],unanswered:[],visits:{},flows:{flows:[]},system:null}
 let resizeTimer=0
 
 const token=()=>sessionStorage.getItem(TOKEN_KEY)||''
@@ -41,6 +42,9 @@ function overview(){
  $('#v-today').textContent=Number(data.today||0)
  $('#v-distinct').textContent=Number(data.distinct||0)
  $('#v-hit').textContent=total?Math.round(Number(data.hit_rate||0)*100)+'%':'—'
+ const v=snapshot.visits||{}
+ if($('#v-visits'))$('#v-visits').textContent=Number(v.today||0)
+ if($('#v-dwell'))$('#v-dwell').textContent=v.avg_duration?`${v.avg_duration} 秒`:'—'
  renderSystem()
 }
 
@@ -54,6 +58,7 @@ function renderSystem(){
   pill(s.llm?'ok':'warn',`大模型 ${s.llm_model||'未配置'} · ${s.llm?'在线':'离线/降级'}${s.llm_fallback?'（含板端兜底）':''}`),
   pill(s.embed_ready?'ok':s.embed?'warn':'',`向量 RAG · ${s.embed_ready?s.embed:'纯 BM25（未装模型）'}`),
   pill(s.presence?'ok':'',`视觉感知 · ${s.presence?(s.presence_backend||'在线')+'（当前 '+s.presence_count+' 人）':'未连接'}`),
+  pill(s.face?'ok':'',`人脸识别 · ${s.face?(s.face_backend||'就绪')+'（已录 '+(s.students||0)+' 人）':'未装模型'}`),
   pill(s.asr?'ok':'',`语音识别 · ${s.asr?(s.asr_engine||'可用')+(s.captions?' + 实时字幕':''):'未加载'}`),
   pill(s.tts?'ok':'',`语音合成 · ${s.tts?'就绪':'未加载'}`),
   pill(s.admin_token?'ok':'warn',`工单口令 · ${s.admin_token?'已保护':'未配置'}`),
@@ -522,6 +527,51 @@ function downloadCsvTemplate(){
  setTimeout(()=>URL.revokeObjectURL(a.href),1000)
 }
 
+/* ---------- demo student face database ---------- */
+
+function flashStudent(msg){
+ const note=$('#stu-note')
+ if(!note)return
+ note.textContent=msg
+ clearTimeout(flashStudent.timer)
+ flashStudent.timer=setTimeout(()=>{if(note.textContent===msg)note.textContent=''},7000)
+}
+
+function renderStudents(){
+ const body=$('#stu-body')
+ if(!body)return
+ $('#face-count').textContent=`已录入 ${studentItems.length} 名测试学生`
+ body.innerHTML=studentItems.length?studentItems.map(s=>`<tr data-sid="${s.id}">
+  <td><b>${esc(s.student_no)}</b></td><td>${esc(s.name)}</td><td>${esc(s.dorm||'—')}</td>
+  <td>${esc(s.college||'—')}</td><td>${esc(stamp(s.updated_ts))}</td>
+  <td><button class="small" data-del-stu>删除</button></td>
+ </tr>`).join(''):'<tr><td colspan="6" class="empty">暂未录入测试学生，可用上方按钮采集录入。</td></tr>'
+}
+
+async function enrollStudent(imageB64=''){
+ const student_no=$('#stu-no').value.trim()
+ const name=$('#stu-name').value.trim()
+ const dorm=$('#stu-dorm').value.trim()
+ const college=$('#stu-college').value.trim()
+ if(!student_no||!name){flashStudent('请先填写测试学号和姓名。');return}
+ flashStudent(imageB64?'正在提取照片人脸特征…':'请面向香橙派摄像头，正在通过昇腾 NPU 采集特征…')
+ try{
+  const body={student_no,name,dorm,college}
+  if(imageB64)body.image_b64=imageB64
+  const headers={'Accept':'application/json','Content-Type':'application/json'}
+  if(token())headers['X-Admin-Token']=token()
+  const res=await fetch('/admin/api/students',{method:'POST',headers,body:JSON.stringify(body)})
+  if(res.status===403){askToken('口令不正确，请重新输入。');return}
+  if(!res.ok){flashStudent((await res.text())||'录入失败，请重试。');return}
+  const data=await res.json()
+  ;['#stu-no','#stu-name','#stu-dorm','#stu-college'].forEach(s=>{$(s).value=''})
+  flashStudent(`录入成功：${data.student.name}（${data.student.student_no}，引擎 ${data.backend||'OK'}），仅保存特征向量。`)
+  await load()
+ }catch{
+  flashStudent('网络或服务异常，请确认香橙派 presence 服务已启动。')
+ }
+}
+
 /* ---------- wiring ---------- */
 
 let cases=[]
@@ -563,16 +613,20 @@ $('#queue').onclick=async event=>{
 async function load(){
  $('#updated').textContent='正在更新…'
  try{
-  const [stats,board,off]=await Promise.all([call('/admin/api/stats'),call('/admin/api/kb'),call('/admin/api/offices')])
+  const [stats,board,off,stus]=await Promise.all([
+   call('/admin/api/stats'),call('/admin/api/kb'),call('/admin/api/offices'),call('/admin/api/students')
+  ])
   await loadCases()
   snapshot=stats
   entries=(board.items||[]).slice()
   officeItems=(off.items||[]).slice()
+  studentItems=(stus.items||[]).slice()
   $('#auth').hidden=true
   overview()
   drawCharts()
   renderUnanswered()
   renderFlows()
+  renderStudents()
   renderOffices()
   renderRecent()
   renderKb()
@@ -614,6 +668,26 @@ function init(){
   $('#new-title').value=btn.dataset.adopt
   $('#kb').scrollIntoView({behavior:'smooth',block:'start'})
   setTimeout(()=>$('#new-answer').focus(),260)
+ })
+ $('#stu-cam').onclick=()=>enrollStudent('')
+ $('#stu-upload').onclick=()=>$('#stu-photo').click()
+ $('#stu-photo').onchange=e=>{
+  const file=e.target.files?.[0]
+  e.target.value=''
+  if(!file)return
+  const reader=new FileReader()
+  reader.onload=()=>enrollStudent(String(reader.result||''))
+  reader.readAsDataURL(file)
+ }
+ $('#stu-body').addEventListener('click',async e=>{
+  if(!e.target.closest('[data-del-stu]'))return
+  const sid=e.target.closest('tr[data-sid]')?.dataset.sid
+  if(!sid||!confirm('确认删除该测试学生人脸记录？'))return
+  try{
+   await call('/admin/api/students/'+encodeURIComponent(sid),{method:'DELETE'})
+   flashStudent('已删除测试学生人脸记录。')
+   await load()
+  }catch(err){flashStudent(err.message==='forbidden'?'需要口令。':'删除失败。')}
  })
  $('#kb-body').addEventListener('click',event=>{
   const button=event.target.closest('button')

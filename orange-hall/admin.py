@@ -41,6 +41,23 @@ CREATE TABLE IF NOT EXISTS office_overrides (
     payload TEXT NOT NULL,
     updated_ts TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS visits (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    peak_count INTEGER NOT NULL DEFAULT 1,
+    duration_sec INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS visits_ts ON visits(ts);
+CREATE TABLE IF NOT EXISTS students (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    student_no TEXT UNIQUE NOT NULL,
+    name TEXT NOT NULL,
+    dorm TEXT NOT NULL DEFAULT '',
+    college TEXT NOT NULL DEFAULT '',
+    phone TEXT NOT NULL DEFAULT '',
+    embedding TEXT NOT NULL,
+    updated_ts TEXT NOT NULL
+);
 """
 
 # Guided flow events. Kept apart from interactions so question statistics keep
@@ -220,6 +237,84 @@ def office_upsert(entry):
 def office_delete(office_id):
     """Delete one custom/override office entry."""
     _write("DELETE FROM office_overrides WHERE id = ?", (str(office_id or "").strip()[:24],))
+
+
+def log_visit(peak_count, duration_sec):
+    """Record one anonymous visitor dwell segment (no image, no identity)."""
+    peak = max(1, min(32, int(peak_count or 1)))
+    dur = max(0, min(86400, int(duration_sec or 0)))
+    _write("INSERT INTO visits(ts, peak_count, duration_sec) VALUES(?, ?, ?)",
+           (datetime.now().isoformat(timespec="seconds"), peak, dur))
+
+
+def visit_stats():
+    """Anonymous visitor count and average dwell time."""
+    today = date.today().isoformat()
+    row = _rows(
+        "SELECT COUNT(*) AS total,"
+        " SUM(CASE WHEN ts >= ? THEN 1 ELSE 0 END) AS today,"
+        " SUM(CASE WHEN ts >= ? THEN peak_count ELSE 0 END) AS today_people,"
+        " AVG(duration_sec) AS avg_dur FROM visits",
+        (today, today),
+    )[0]
+    return {
+        "total": int(row["total"] or 0),
+        "today": int(row["today"] or 0),
+        "today_people": int(row["today_people"] or 0),
+        "avg_duration": int(round(row["avg_dur"] or 0)),
+    }
+
+
+def student_list(include_embedding=False):
+    """Return enrolled demo students (embeddings omitted by default)."""
+    rows = _rows("SELECT id, student_no, name, dorm, college, phone, embedding, updated_ts"
+                 " FROM students ORDER BY id DESC")
+    out = []
+    for row in rows:
+        item = {
+            "id": row["id"],
+            "student_no": row["student_no"],
+            "name": row["name"],
+            "dorm": row["dorm"],
+            "college": row["college"],
+            "phone": row["phone"],
+            "updated_ts": row["updated_ts"],
+        }
+        if include_embedding:
+            try:
+                item["embedding"] = json.loads(row["embedding"])
+            except (TypeError, ValueError):
+                item["embedding"] = []
+        out.append(item)
+    return out
+
+
+def student_upsert(data, embedding):
+    """Insert or update one demo student with a face feature vector."""
+    student_no = str(data.get("student_no") or "").strip()[:32]
+    name = str(data.get("name") or "").strip()[:40]
+    dorm = str(data.get("dorm") or "").strip()[:48]
+    college = str(data.get("college") or "").strip()[:60]
+    phone = str(data.get("phone") or "").strip()[:32]
+    if not student_no or not name or not isinstance(embedding, list) or len(embedding) < 32:
+        raise ValueError("学号、姓名与人脸特征不能为空")
+    ts = datetime.now().isoformat(timespec="seconds")
+    _write(
+        "INSERT INTO students(student_no, name, dorm, college, phone, embedding, updated_ts)"
+        " VALUES(?, ?, ?, ?, ?, ?, ?)"
+        " ON CONFLICT(student_no) DO UPDATE SET name=excluded.name, dorm=excluded.dorm,"
+        " college=excluded.college, phone=excluded.phone, embedding=excluded.embedding,"
+        " updated_ts=excluded.updated_ts",
+        (student_no, name, dorm, college, phone, json.dumps(embedding), ts),
+    )
+    row = _rows("SELECT id, student_no, name, dorm, college, phone, updated_ts"
+                " FROM students WHERE student_no = ?", (student_no,))[0]
+    return dict(row)
+
+
+def student_delete(student_id):
+    """Remove one demo student record."""
+    _write("DELETE FROM students WHERE id = ?", (int(student_id),))
 
 
 def load_overrides():

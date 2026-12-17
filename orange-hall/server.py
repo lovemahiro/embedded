@@ -16,6 +16,7 @@ import time
 from urllib.parse import parse_qs, unquote, urlsplit
 import admin
 import embed
+import face_rec
 import kb
 import speech
 import asr_plus
@@ -37,6 +38,12 @@ mime, page = FILES["/index.html"]
 FILES["/"] = FILES["/index.html"] = (mime, page.replace(b'id="catalog">{}', b'id="catalog">'+catalog))
 PHRASES = speech.phrases(DATA)
 PHRASES.update({v["voice"]: v["text"] for v in dialogue.PROMPTS.values()})
+PHRASES.update({
+    "greet-morning": "早上好！欢迎来到武理校园助手小橙，您可以直接说话咨询或点击屏幕办理业务。",
+    "greet-noon": "中午好！欢迎来到武理校园助手小橙，查办事指南、找地点都可以问我。",
+    "greet-afternoon": "下午好！欢迎来到武理校园助手小橙，您可以直接说话咨询或点击屏幕办理业务。",
+    "greet-evening": "晚上好！欢迎来到武理校园助手小橙，查开放时间、办报修都可以找我。",
+})
 # Preserve conditions, paid-service instructions and privacy notices verbatim.
 VERBATIM = {f"Q{i:02d}" for i, item in enumerate(DATA["faq"], 1) if item.get("verbatim")}
 ASKS_MATERIALS = re.compile(r"材料|带什么|带啥|带哪些|需要什么|哪些证件|准备什么")
@@ -253,6 +260,28 @@ def presence_state():
     except (OSError, ValueError):
         return absent
     return value if isinstance(value, dict) else absent
+
+
+VISION_URL = os.environ.get("ORANGE_HALL_VISION_URL", "http://127.0.0.1:8089").rstrip("/")
+
+
+def vision_request(path, payload=None, timeout=8.0):
+    """Talk to the local presence.py vision IPC process (never touches /dev/video0 directly)."""
+    parts = urlsplit(VISION_URL)
+    host = parts.hostname or "127.0.0.1"
+    port = parts.port or 8089
+    conn = http.client.HTTPConnection(host, port, timeout=timeout)
+    try:
+        if payload is None:
+            conn.request("GET", path)
+        else:
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            conn.request("POST", path, body=body, headers={"Content-Type": "application/json"})
+        res = conn.getresponse()
+        raw = res.read(1 << 20)
+        return res.status, json.loads(raw.decode("utf-8"))
+    finally:
+        conn.close()
 
 
 def presence_available():
@@ -736,10 +765,23 @@ class Handler(BaseHTTPRequestHandler):
 
     def system_status(self):
         pres = presence_state()
+        face_ok, face_backend = False, ""
+        try:
+            code, vinfo = vision_request("/status", timeout=0.8)
+            if code == 200 and isinstance(vinfo, dict):
+                face_ok = bool(vinfo.get("face_available"))
+                face_backend = str(vinfo.get("face_backend") or "")
+        except Exception:
+            pass
+        try:
+            stu_count = len(admin.student_list())
+        except Exception:
+            stu_count = 0
         return {
             "places": len(DATA["places"]),
             "faq": len(DATA["faq"]),
             "offices": kb.office_count(),
+            "students": stu_count,
             "kb": kb.count(),
             "flows": len(FLOWS),
             "db": admin.available(),
@@ -758,6 +800,8 @@ class Handler(BaseHTTPRequestHandler):
             "presence": pres.get("available") is True,
             "presence_backend": pres.get("backend") or "",
             "presence_count": int(pres.get("count") or 0),
+            "face": face_ok,
+            "face_backend": face_backend,
             "telemetry": board_telemetry(),
         }
 
@@ -1134,13 +1178,24 @@ class Handler(BaseHTTPRequestHandler):
                 flows = admin.flow_stats(FLOW_STEPS)
             except Exception:
                 flows = {"flows":[]}  # the flow panel degrades on its own
+            try:
+                visits = admin.visit_stats()
+            except Exception:
+                visits = {"total": 0, "today": 0, "today_people": 0, "avg_duration": 0}
             return self.send_json({"overview":overview, "top":top, "hourly":hourly,
                                    "recent":recent, "unanswered":unanswered,
-                                   "flows":flows, "system":self.system_status()})
+                                   "visits":visits, "flows":flows, "system":self.system_status()})
         if path == "/admin/api/offices":
             if not self.authorized():
                 return self.reply(403)
             return self.send_json({"items": kb.offices_list()})
+        if path == "/admin/api/students":
+            if not self.authorized():
+                return self.reply(403)
+            try:
+                return self.send_json({"items": admin.student_list(include_embedding=False)})
+            except Exception:
+                return self.reply(503)
         if path == "/admin/api/kb":
             if not self.authorized():
                 return self.reply(403)
@@ -1166,6 +1221,67 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path).path
+        if path == "/presence/visit":
+            if self.client_address[0] != "127.0.0.1":
+                return self.reply(403)
+            payload = self.read_json(1024)
+            if payload is None:
+                return self.reply(400)
+            try:
+                admin.log_visit(payload.get("peak_count", 1), payload.get("duration_sec", 0))
+            except Exception:
+                return self.reply(503)
+            return self.send_json({"ok": True})
+        if path == "/face/identify":
+            try:
+                students = admin.student_list(include_embedding=True)
+            except Exception:
+                return self.reply(503)
+            if not students:
+                return self.send_json({"matched": False, "found": False,
+                                       "message": "测试学生人脸库为空，请先在运营看板录入测试人脸。"})
+            try:
+                status, res = vision_request("/face/embed", {}, timeout=10.0)
+            except Exception:
+                return self.send_json({"matched": False, "found": False,
+                                       "message": "香橙派视觉服务未就绪，请检查 presence 服务与摄像头。"})
+            if status != 200 or not res.get("found"):
+                return self.send_json({"matched": False, "found": False,
+                                       "message": res.get("error") or "未检测到清晰正脸，请面向香橙派摄像头再试。"})
+            stu, sim = face_rec.best_match(res.get("embedding") or [], students)
+            if stu is None:
+                return self.send_json({
+                    "matched": False, "found": True, "similarity": sim,
+                    "backend": res.get("backend", ""), "npu_ms": res.get("npu_ms", 0),
+                    "face_ms": res.get("face_ms", 0),
+                    "message": f"未匹配到已录入测试学生（最高相似度 {int(round(sim * 100))}%），请调整正脸光线或在后台录入。"
+                })
+            public_stu = {k: stu[k] for k in ("student_no", "name", "dorm", "college", "phone")}
+            return self.send_json({
+                "matched": True, "found": True, "similarity": sim,
+                "student": public_stu, "backend": res.get("backend", ""),
+                "npu_ms": res.get("npu_ms", 0), "face_ms": res.get("face_ms", 0),
+            })
+        if path == "/admin/api/students":
+            if not self.authorized():
+                return self.reply(403)
+            payload = self.read_json(4 * 1024 * 1024)
+            if payload is None:
+                return self.reply(400)
+            req_body = {"image_b64": payload["image_b64"]} if payload.get("image_b64") else {}
+            try:
+                status, res = vision_request("/face/embed", req_body, timeout=12.0)
+            except Exception:
+                return self.reply(503, data="视觉服务未启动，请先启动 presence.service".encode())
+            if status != 200 or not res.get("found"):
+                return self.reply(400, data=str(res.get("error") or "未检测到清晰人脸，请换一张正面照或正对摄像头").encode())
+            try:
+                saved = admin.student_upsert(payload, res["embedding"])
+            except ValueError as err:
+                return self.reply(400, data=str(err).encode())
+            except Exception:
+                return self.reply(503)
+            return self.send_json({"ok": True, "student": saved, "backend": res.get("backend", "")})
         if path == "/tickets/interpret":
             if not os.environ.get("ADMIN_TOKEN"):
                 return self.reply(503)
@@ -1285,6 +1401,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_DELETE(self):
         path = urlsplit(self.path).path
+        if path.startswith("/admin/api/students/"):
+            if not self.authorized():
+                return self.reply(403)
+            sid = unquote(path[len("/admin/api/students/"):]).strip()
+            if not sid.isdigit():
+                return self.reply(400)
+            try:
+                admin.student_delete(int(sid))
+            except Exception:
+                return self.reply(503)
+            return self.send_json({"ok": True})
         if path.startswith("/admin/api/offices/"):
             if not self.authorized():
                 return self.reply(403)

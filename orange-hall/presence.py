@@ -32,6 +32,8 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import base64
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
@@ -40,6 +42,7 @@ import sys
 import threading
 import time
 from typing import Protocol
+import urllib.request
 
 # Read by OpenCV while the library loads, so it must be set before the import.
 # Without it a missing camera writes a [ WARN:0] block to stderr every retry.
@@ -55,6 +58,10 @@ try:
     import npu_det
 except ImportError:                          # pragma: no cover - partial install
     npu_det = None
+try:
+    import face_rec
+except ImportError:                          # pragma: no cover - partial install
+    face_rec = None
 
 FRAME_WIDTH = 640
 FRAME_HEIGHT = 480
@@ -74,9 +81,15 @@ DEFAULT_CASCADE_DIRS = ("/usr/share/opencv4/haarcascades",
                         "/usr/share/opencv/haarcascades")
 STATE_PATH = Path(os.environ.get("ORANGE_HALL_PRESENCE")
                   or Path.home()/".local/share/orange-hall"/"presence.json")
+VISION_PORT = int(os.environ.get("ORANGE_HALL_VISION_PORT", "8089"))
+VISIT_URL = os.environ.get("ORANGE_HALL_VISIT_URL", "http://127.0.0.1:8088/presence/visit")
 
 STOP = threading.Event()
 _NOTES: set[str] = set()
+_LIVE_LOCK = threading.Lock()
+_LIVE: dict = {"frame": None, "boxes": [], "count": 0, "npu_ms": 0.0, "backend": "", "ts": 0.0}
+_FACE_LOCK = threading.Lock()
+_FACE_ENGINE = None
 
 
 def note(key: str, ex: BaseException | None = None) -> None:
@@ -108,26 +121,47 @@ class Publisher:
     """Keeps the current presence segment and writes the state file atomically."""
 
     def __init__(self, path: Path, source: str = "camera",
-                 backend: str | None = None) -> None:
+                 backend: str | None = None, report_visits: bool = False) -> None:
         self.path = path
         self.source = source
         self.backend = backend
+        self.report_visits = report_visits
         self.state = "idle"
         self.first_seen: float | None = None
         self.last_seen = 0.0
+        self.peak_count = 0
         self.said = False
+
+    def _emit_visit(self, peak: int, duration: float) -> None:
+        if not self.report_visits or peak <= 0 or duration < 2.0:
+            return
+        body = json.dumps({"peak_count": int(peak), "duration_sec": int(round(duration))}).encode("utf-8")
+        def send():
+            try:
+                req = urllib.request.Request(VISIT_URL, body, {"Content-Type": "application/json"})
+                with urllib.request.urlopen(req, timeout=2.0):
+                    pass
+            except Exception:
+                pass
+        threading.Thread(target=send, daemon=True).start()
 
     def observe(self, count: int, available: bool = True) -> dict:
         """Fold one sample into the segment and publish the result."""
         now = time.time()
         previous = self.state
         if not available or count <= 0:
+            if previous == "present" and self.first_seen:
+                self._emit_visit(self.peak_count, max(0.0, now - self.first_seen))
             self.state = "idle"
             self.first_seen = None          # the segment is over, no stale start
+            self.peak_count = 0
             count = 0
         else:
             if self.state != "present":
                 self.first_seen = now       # a new segment starts here
+                self.peak_count = count
+            else:
+                self.peak_count = max(self.peak_count, count)
             self.state = "present"
             self.last_seen = now
         payload = state_payload(count, available, self.state, self.first_seen,
@@ -303,6 +337,11 @@ class NpuBackend:
         """How many people are in one frame."""
         return min(self.detector.count(frame), MAX_PEOPLE)
 
+    def detect_boxes(self, frame) -> tuple[int, list[tuple[float, float, float, float]], float]:
+        dets = self.detector.detect(frame)
+        boxes = [d.box for d in dets[:MAX_PEOPLE]]
+        return len(boxes), boxes, float(self.detector.last_infer_ms)
+
     def close(self) -> None:
         """Hand the device back; the service is about to exit or fall back."""
         self.detector.close()
@@ -386,12 +425,106 @@ def sample_once(source):
         cap.release()
 
 
+def _get_face_engine(backend_name: str):
+    global _FACE_ENGINE
+    if face_rec is None:
+        return None
+    with _FACE_LOCK:
+        if _FACE_ENGINE is None:
+            try:
+                _FACE_ENGINE = face_rec.FaceEngine(share_acl_context=(backend_name == BACKEND_NPU))
+            except Exception as ex:
+                note("face_init", ex)
+                return None
+        return _FACE_ENGINE if _FACE_ENGINE.available() else None
+
+
+def _start_vision_server(backend_name: str):
+    """Local-only IPC server so server.py can request face embeddings without /dev/video0 conflict."""
+    class VisionHandler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def _json(self, code: int, obj: dict):
+            raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self):
+            if self.path != "/status":
+                return self._json(404, {"error": "not found"})
+            eng = _get_face_engine(backend_name)
+            with _LIVE_LOCK:
+                live = dict(count=_LIVE["count"], npu_ms=round(_LIVE["npu_ms"], 1),
+                            has_frame=_LIVE["frame"] is not None, ts=_LIVE["ts"])
+            return self._json(200, {
+                "backend": backend_name,
+                "face_available": eng is not None,
+                "face_backend": eng.backend if eng else "",
+                **live,
+            })
+
+        def do_POST(self):
+            if self.path != "/face/embed":
+                return self._json(404, {"error": "not found"})
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(size).decode("utf-8")) if 0 < size <= 4 * 1024 * 1024 else {}
+            except Exception:
+                return self._json(400, {"found": False, "error": "请求数据格式错误"})
+            eng = _get_face_engine(backend_name)
+            if eng is None:
+                return self._json(503, {"found": False, "error": "人脸识别模型未安装，请在香橙派运行 python3 setup_face.py"})
+            if isinstance(body, dict) and body.get("image_b64"):
+                try:
+                    raw = base64.b64decode(str(body["image_b64"]).split(",")[-1])
+                    arr = np.frombuffer(raw, dtype=np.uint8)
+                    img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+                except Exception:
+                    return self._json(400, {"found": False, "error": "图片解码失败"})
+                if img is None:
+                    return self._json(400, {"found": False, "error": "无法读取上传的图片"})
+                with _FACE_LOCK:
+                    res = eng.extract(img)
+                return self._json(200, res)
+            with _LIVE_LOCK:
+                frame = _LIVE["frame"].copy() if _LIVE["frame"] is not None else None
+                boxes = list(_LIVE["boxes"])
+                npu_ms = float(_LIVE["npu_ms"])
+                pcount = int(_LIVE["count"])
+                fresh = (time.time() - _LIVE["ts"]) < 5.0
+            if frame is None or not fresh:
+                return self._json(503, {"found": False, "error": "香橙派摄像头当前未就绪"})
+            person_box = max(boxes, key=lambda b: (b[2] - b[0]) * (b[3] - b[1])) if boxes else None
+            with _FACE_LOCK:
+                res = eng.extract(frame, person_box=person_box)
+            res["person_count"] = pcount
+            res["npu_ms"] = round(npu_ms, 1)
+            if res.get("found"):
+                res["backend"] = f"{backend_name}+{res.get('backend', '')}"
+            return self._json(200, res)
+
+    try:
+        srv = ThreadingHTTPServer(("127.0.0.1", VISION_PORT), VisionHandler)
+    except OSError as ex:
+        note("vision_http", ex)
+        return None
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    print("presence vision IPC on 127.0.0.1:" + str(VISION_PORT), flush=True)
+    return srv
+
+
 def watch(source, detector: Counter, publisher: Publisher) -> int:
     """Sample until SIGTERM. Failures degrade to available:false, never a crash."""
     while not STOP.is_set():
         cap = capture(source)
         if cap is None:
             note("camera")
+            with _LIVE_LOCK:
+                _LIVE.update(frame=None, boxes=[], count=0, ts=0.0)
             publisher.observe(0, available=False)
             STOP.wait(RETRY_SECONDS)
             continue
@@ -402,16 +535,25 @@ def watch(source, detector: Counter, publisher: Publisher) -> int:
                 frame = grab(cap)
                 if frame is None:
                     note("read")
+                    with _LIVE_LOCK:
+                        _LIVE.update(frame=None, boxes=[], count=0, ts=0.0)
                     publisher.observe(0, available=False)
                     break                    # release and reopen after a pause
                 clear("read")
                 try:
-                    count = detector.count(frame)
+                    if hasattr(detector, "detect_boxes"):
+                        count, boxes, npu_ms = detector.detect_boxes(frame)
+                    else:
+                        count, boxes, npu_ms = detector.count(frame), [], 0.0
                 except cv2.error as ex:
                     note("detect", ex)       # a broken frame is not "nobody"
                 except Exception as ex:      # noqa: BLE001 - never lose the sensor
                     note("detect", ex)
                 else:
+                    with _LIVE_LOCK:
+                        _LIVE.update(frame=frame, boxes=boxes, count=count,
+                                     npu_ms=npu_ms, backend=publisher.backend or "",
+                                     ts=time.time())
                     publisher.observe(count)
                 STOP.wait(max(0.05, SAMPLE_SECONDS - (time.monotonic() - started)))
         finally:
@@ -457,10 +599,11 @@ def main(argv=None) -> int:
         return 1
 
     print("presence backend", backend, flush=True)
-    publisher = Publisher(STATE_PATH, backend=backend)
+    publisher = Publisher(STATE_PATH, backend=backend, report_visits=not args.once)
     if isinstance(source, str) and Path(source).is_file():
         publisher.source = "image"           # self-test mode, clearly labelled
 
+    vision_srv = None
     try:
         if args.once:
             frame = sample_once(source)
@@ -479,11 +622,17 @@ def main(argv=None) -> int:
 
         for signum in (signal.SIGTERM, signal.SIGINT):
             signal.signal(signum, stop)
+        vision_srv = _start_vision_server(backend)
         print("presence watching", args.source, flush=True)
         code = watch(source, detector, publisher)
         print("presence stopped", flush=True)
         return code
     finally:
+        if vision_srv is not None:
+            vision_srv.shutdown()
+            vision_srv.server_close()
+        if _FACE_ENGINE is not None:
+            _FACE_ENGINE.close()
         detector.close()                     # the NPU context must not leak
 
 

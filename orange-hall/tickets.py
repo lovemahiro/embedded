@@ -94,6 +94,9 @@ def perform(db, op, body, places):
                 raise ValueError("请重新选择" + key)
         if fields.get("登记类型") == "认领":
             fields["关联招领单"] = string(data, "关联招领单", 12)
+        face_tag = str(data.get("刷脸核验") or "").strip()[:80]
+        if face_tag:
+            fields["刷脸核验"] = face_tag
         if row:
             if row["kind"] == kind and json.loads(row["fields"]) == fields:
                 return view(row)
